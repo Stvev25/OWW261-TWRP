@@ -1,0 +1,32 @@
+# OPPO Watch X (OWW261) - recovery init 扩展
+# TWRP 的 init.rc 会 import /init.recovery.${ro.hardware}.rc，本机 ro.hardware=qcom。
+#
+# 这里只做两件事：
+#   1. 建 /dev/block/bootdevice 和 /dev/block/by-name 两个链接
+#      - bootdevice 是 stock 的写法，twrp.fstab 里物理分区全走它
+#      - by-name 是 fastbootd 找 super 用的（AOSP fastbootd 硬编码 /dev/block/by-name/super）
+#      这两个链接缺失就是“所有分区都挂不上 / fastbootd 也不正常”的根因。
+#   2. 兜底设置 sys.usb.controller（本机 ABL 不传 androidboot.usbcontroller）
+
+on init
+    write /sys/class/backlight/panel0-backlight/brightness 200
+    setprop sys.usb.configfs 1
+
+    # 关键：ABL 不传 androidboot.usbcontroller（abl 里没有这个 cmdline 项），
+    # ro.boot.usbcontroller 为空 -> 下面那个 property 触发器不会跑 -> sys.usb.controller 空，
+    # TWRP 的 "write UDC ${sys.usb.controller}" 全部失败，USB 整条链路起不来。
+    # DT 里 USB 控制器是 dwc3@4e00000，configfs 的 UDC 名就是 4e00000.dwc3。
+    setprop sys.usb.controller 4e00000.dwc3
+
+    # git 在 Windows 上经常丢可执行位，这里兜底
+    chmod 0755 /system/bin/rebootedl.sh
+
+on property:ro.boot.usbcontroller=*
+    setprop sys.usb.controller ${ro.boot.usbcontroller}
+    write /sys/class/udc/${ro.boot.usbcontroller}/device/../mode peripheral
+
+on fs
+    # UFS 控制器 -> bootdevice / by-name
+    wait /dev/block/platform/soc/${ro.boot.bootdevice}
+    symlink /dev/block/platform/soc/${ro.boot.bootdevice} /dev/block/bootdevice
+    symlink /dev/block/platform/soc/${ro.boot.bootdevice}/by-name /dev/block/by-name

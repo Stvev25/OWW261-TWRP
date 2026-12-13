@@ -1,0 +1,154 @@
+# OPPO Watch X (OWW261) - configfs USB gadget（adb / MTP / fastbootd / sideload）
+#
+# 为什么需要自己写这一份：
+#   1. 本机 ABL 不传 androidboot.usbcontroller（abl 里没有这个 cmdline 项），
+#      所以 ro.boot.usbcontroller 为空 -> stock init.recovery.qcom.rc 里那条
+#      "on property:ro.boot.usbcontroller=*" 永远不触发 -> sys.usb.controller 没人设。
+#      TWRP 的 configfs 触发器全都写 "write /config/usb_gadget/g1/UDC ${sys.usb.controller}"，
+#      value 为空时这个写操作直接失败 —— 结果是整条 USB 链路根本没绑定，
+#      adb / MTP / fastbootd 一起全废。
+#      -> BoardConfig 里已经改成写死 sys.usb.controller=4e00000.dwc3（DT: dwc3@4e00000）。
+#   2. TWRP 自带的 init.recovery.usb.rc 只有 legacy /sys/class/android_usb 写法，
+#      而且完全没有 ffs.mtp 的 configfs 规则，MTP 在这个 configfs 平台上根本起不来。
+#      所以 BoardConfig 打开 TW_EXCLUDE_DEFAULT_USB_INIT，用本文件取代它。
+#
+# 依赖：init.rc 会 import /init.recovery.usb.rc；本文件在 init.rc 的 on fs 之前解析。
+
+# ---------------------------------------------------------------------------
+# 建 gadget：adb / mtp / fastboot 三个 functionfs 实例
+# ---------------------------------------------------------------------------
+on fs
+    mount configfs none /config
+    mkdir /config/usb_gadget 0770 shell shell
+    mkdir /config/usb_gadget/g1 0770 shell shell
+    write /config/usb_gadget/g1/idVendor 0x18D1
+    mkdir /config/usb_gadget/g1/strings/0x409 0770 shell shell
+    write /config/usb_gadget/g1/strings/0x409/serialnumber ${ro.serialno}
+    write /config/usb_gadget/g1/strings/0x409/manufacturer ${ro.product.manufacturer}
+    write /config/usb_gadget/g1/strings/0x409/product ${ro.product.model}
+    mkdir /config/usb_gadget/g1/configs/b.1 0777 shell shell
+    mkdir /config/usb_gadget/g1/configs/b.1/strings/0x409 0770 shell shell
+
+    mkdir /config/usb_gadget/g1/functions/ffs.adb
+    mkdir /config/usb_gadget/g1/functions/ffs.mtp
+    mkdir /config/usb_gadget/g1/functions/ffs.fastboot
+
+    mkdir /dev/usb-ffs 0770 shell shell
+    mkdir /dev/usb-ffs/adb 0770 shell shell
+    mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
+    mkdir /dev/usb-ffs/mtp 0770 root root
+    mount functionfs mtp /dev/usb-ffs/mtp rmode=0770,fmode=0660,uid=0,gid=0
+    mkdir /dev/usb-ffs/fastboot 0770 system system
+    mount functionfs fastboot /dev/usb-ffs/fastboot rmode=0770,fmode=0660,uid=1000,gid=1000
+
+# UDC 属性就绪后兜底绑定一次（正常路径是下面的 config 触发器）
+on boot
+    write /config/usb_gadget/g1/UDC ${sys.usb.controller}
+
+# ---------------------------------------------------------------------------
+# none：断开
+# ---------------------------------------------------------------------------
+on property:sys.usb.config=none && property:sys.usb.configfs=1
+    write /config/usb_gadget/g1/UDC "none"
+    stop adbd
+    stop fastbootd
+    setprop sys.usb.ffs.ready 0
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    setprop sys.usb.state ${sys.usb.config}
+
+# ---------------------------------------------------------------------------
+# adb
+# ---------------------------------------------------------------------------
+on property:sys.usb.config=adb && property:sys.usb.configfs=1
+    start adbd
+
+on property:sys.usb.ffs.ready=1 && property:sys.usb.config=adb && property:sys.usb.configfs=1
+    write /config/usb_gadget/g1/UDC "none"
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    write /config/usb_gadget/g1/idProduct 0xD001
+    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"
+    symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1
+    write /config/usb_gadget/g1/UDC ${sys.usb.controller}
+    setprop sys.usb.state ${sys.usb.config}
+
+# ---------------------------------------------------------------------------
+# MTP（TWRP 的 MTP 服务是 functionfs 实现，就绪时会置 sys.usb.ffs.mtp.ready）
+# ---------------------------------------------------------------------------
+on property:sys.usb.ffs.mtp.ready=1 && property:sys.usb.config=mtp && property:sys.usb.configfs=1
+    write /config/usb_gadget/g1/UDC "none"
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    write /config/usb_gadget/g1/idProduct 0x4EE1
+    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "mtp"
+    symlink /config/usb_gadget/g1/functions/ffs.mtp /config/usb_gadget/g1/configs/b.1/f1
+    write /config/usb_gadget/g1/UDC ${sys.usb.controller}
+    setprop sys.usb.state ${sys.usb.config}
+
+# ---------------------------------------------------------------------------
+# MTP + adb（TWRP 打开 MTP 时用的就是这个组合）
+# ---------------------------------------------------------------------------
+on property:sys.usb.config=mtp,adb && property:sys.usb.configfs=1
+    start adbd
+
+on property:sys.usb.ffs.ready=1 && property:sys.usb.ffs.mtp.ready=1 && property:sys.usb.config=mtp,adb && property:sys.usb.configfs=1
+    write /config/usb_gadget/g1/UDC "none"
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    write /config/usb_gadget/g1/idProduct 0x4EE2
+    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "mtp_adb"
+    symlink /config/usb_gadget/g1/functions/ffs.mtp /config/usb_gadget/g1/configs/b.1/f1
+    symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f2
+    write /config/usb_gadget/g1/UDC ${sys.usb.controller}
+    setprop sys.usb.state ${sys.usb.config}
+
+# ---------------------------------------------------------------------------
+# fastbootd
+#
+# 这里必须先清 sys.usb.ffs.ready 再启动 fastbootd：
+# TWRP 的 init.rc 只在 sys.usb.config=none 时才把 ffs.ready 置 0，
+# 从 adb 直接切到 fastboot 时它还是 adbd 留下的 1，
+# 于是 "config=fastboot && ffs.ready=1" 的绑定块会立刻执行，
+# 而这时 fastbootd 还没打开 /dev/usb-ffs/fastboot -> UDC 写入失败（EINVAL），
+# 之后 fastbootd 再把 ffs.ready 置 1 也不是属性变化，绑定块不会重跑 -> 整条 USB 消失。
+# 先置 0，等 fastbootd 自己把 ffs.ready 置 1 后再绑定。
+# ---------------------------------------------------------------------------
+on property:sys.usb.config=fastboot && property:sys.usb.configfs=1
+    # 关键：先停 adbd，否则它会把 gadget 抢回 mtp,adb
+    stop adbd
+    write /config/usb_gadget/g1/UDC "none"
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    setprop sys.usb.ffs.ready 0
+    start fastbootd
+
+# adbd 停了（切 mode、sideload 结束等）就把 ffs ready 清掉，避免上面那种残留
+on property:init.svc.adbd=stopped
+    setprop sys.usb.ffs.ready 0
+
+on property:sys.usb.ffs.ready=1 && property:sys.usb.config=fastboot && property:sys.usb.configfs=1
+    write /config/usb_gadget/g1/UDC "none"
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    write /config/usb_gadget/g1/idProduct 0x4EE0
+    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "fastboot"
+    symlink /config/usb_gadget/g1/functions/ffs.fastboot /config/usb_gadget/g1/configs/b.1/f1
+    write /config/usb_gadget/g1/UDC ${sys.usb.controller}
+    setprop sys.usb.state ${sys.usb.config}
+
+# ---------------------------------------------------------------------------
+# sideload（adb 同一个 ffs 实例）
+# ---------------------------------------------------------------------------
+on property:sys.usb.config=sideload && property:sys.usb.configfs=1
+    start adbd
+
+on property:sys.usb.ffs.ready=1 && property:sys.usb.config=sideload && property:sys.usb.configfs=1
+    write /config/usb_gadget/g1/UDC "none"
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    write /config/usb_gadget/g1/idProduct 0xD001
+    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"
+    symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1
+    write /config/usb_gadget/g1/UDC ${sys.usb.controller}
+    setprop sys.usb.state ${sys.usb.config}
