@@ -118,7 +118,7 @@ PLATFORM_SECURITY_PATCH := 2099-12-31
 # ---------------------------------------------------------------------------
 # TWRP 基本配置
 # ---------------------------------------------------------------------------
-TW_THEME := portrait_hdpi
+TW_THEME := watch_mdpi
 TW_ROUND_SCREEN := true
 TW_EXTRA_LANGUAGES := true
 TW_DEFAULT_LANGUAGE := zh_CN
