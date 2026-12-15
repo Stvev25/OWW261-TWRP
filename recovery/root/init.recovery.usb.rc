@@ -141,7 +141,13 @@ on property:sys.usb.ffs.ready=1 && property:sys.usb.config=fastboot && property:
 # sideload（adb 同一个 ffs 实例）
 # ---------------------------------------------------------------------------
 on property:sys.usb.config=sideload && property:sys.usb.configfs=1
-    start adbd
+    # sideload 由 TWRP fork 的 minadbd 自己打开 ffs.adb；普通 adbd 必须先停，
+    # 否则它会占着 /dev/usb-ffs/adb/ep0，minadbd 打不开，sideload 就废了
+    stop adbd
+    write /config/usb_gadget/g1/UDC "none"
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    setprop sys.usb.ffs.ready 0
 
 on property:sys.usb.ffs.ready=1 && property:sys.usb.config=sideload && property:sys.usb.configfs=1
     write /config/usb_gadget/g1/UDC "none"
