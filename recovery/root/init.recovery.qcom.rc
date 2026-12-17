@@ -80,3 +80,16 @@ on boot
     start qseecom-service
     start vendor.keymaster-4-1
     start gatekeeper-1-0
+
+# ---------------------------------------------------------------------------
+# 自救日志：TWRP 里 adb 起不来时，把 log 刷到 userdata，Android 侧 adb 取回
+#   su -c 'cat /data/local/tmp/twrp-recovery.log' > twrp.log
+# ---------------------------------------------------------------------------
+service twrp-log-saver /system/bin/sh /system/bin/twrp-log-saver.sh
+    class core
+    user root
+    group root
+
+on boot
+    chmod 0755 /system/bin/twrp-log-saver.sh
+    start twrp-log-saver

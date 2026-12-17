@@ -147,7 +147,9 @@ TW_INPUT_BLACKLIST := "hbtp_vm"
 # 本机 ABL 不传 androidboot.usbcontroller，TWRP 自带的 legacy android_usb init rc
 # 拿不到 UDC 名，adb/MTP 会整体失效。关掉默认 USB init，用设备树里的
 # recovery/root/init.recovery.usb.rc（configfs + ffs.mtp 全套，UDC 名在 qcom rc 里写死）。
-TW_EXCLUDE_DEFAULT_USB_INIT := true
+# TW_EXCLUDE_DEFAULT_USB_INIT 不要开：TWRP 11 的 init.rc 本身已经带完整 configfs
+# （adb / sideload / fastboot 的 g1 建链、functionfs 挂载、UDC 绑定全在里面）。
+# 再自己写一份 init.recovery.usb.rc 会和它抢同一个 g1，adb 反而起不来。
 
 # 运行时覆盖系统 prop：第三方 zip 的 updater assert 查 ro.product.name / device
 TW_OVERRIDE_SYSTEM_PROPS := "ro.build.fingerprint=OPPO/OWW261/OWW261:11/RKQ1.220916.001.11_A.318.261019124757/01:user/release-keys;ro.product.name=OWW261;ro.product.device=OWW261;ro.product.model=OWW261;ro.product.brand=OPPO;ro.product.manufacturer=OPPO;ro.hardware=qcom"
