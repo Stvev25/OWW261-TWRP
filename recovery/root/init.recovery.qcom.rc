@@ -1,8 +1,4 @@
 # ---- crypto: 引入 vendor HAL 的 rc（keymaster / gatekeeper / qseecom） ----
-import /vendor/etc/init/qseecomd.rc
-import /vendor/etc/init/vendor.qti.hardware.qseecom@1.0-service.rc
-import /vendor/etc/init/android.hardware.keymaster@4.1-service-qti.rc
-import /vendor/etc/init/android.hardware.gatekeeper@1.0-service-qti.rc
 # OPPO Watch X (OWW261) - recovery init 扩展
 # TWRP 的 init.rc 会 import /init.recovery.${ro.hardware}.rc，本机 ro.hardware=qcom。
 #
@@ -20,11 +16,6 @@ on init
     symlink /dev/binderfs/vndbinder /dev/vndbinder
 
     # crypto HAL 先于 TWRP 解密启动
-    start vendor.qseecomd
-    start qseecom-service
-    start vendor.keymaster-4-1
-    start gatekeeper-1-0
-
     write /sys/class/backlight/panel0-backlight/brightness 200
     setprop sys.usb.configfs 1
 
@@ -46,3 +37,46 @@ on fs
     wait /dev/block/platform/soc/${ro.boot.bootdevice}
     symlink /dev/block/platform/soc/${ro.boot.bootdevice} /dev/block/bootdevice
     symlink /dev/block/platform/soc/${ro.boot.bootdevice}/by-name /dev/block/by-name
+
+# ---------------------------------------------------------------------------
+# crypto HAL 服务（keymaster 4.1 / gatekeeper 1.0 / qseecomd）
+# ---------------------------------------------------------------------------
+# 不再 import vendor 的 rc：qseecomd.rc 里有 "wait /dev/qseecom"，在 on init 阶段
+# 可能把 init 阻塞住，导致 TWRP 起不来 / USB 不枚举。这里自己定义同名服务，
+# 统一放到 on boot 启动（那时 /dev 已经就绪）。
+service vendor.qseecomd /vendor/bin/qseecomd
+    class core
+    user root
+    group root
+
+service qseecom-service /vendor/bin/hw/vendor.qti.hardware.qseecom@1.0-service
+    class hal
+    user system
+    group system drmrpc
+
+service vendor.keymaster-4-1 /vendor/bin/hw/android.hardware.keymaster@4.1-service-qti
+    class early_hal
+    user system
+    group system drmrpc
+
+service gatekeeper-1-0 /vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti
+    class early_hal
+    user system
+    group system
+
+on boot
+    # TWRP 的 ueventd 把设备节点建成 root:root 0600；Android 里是 system drmrpc 0660
+    chown system drmrpc /dev/qseecom
+    chmod 0660 /dev/qseecom
+    chown system system /dev/ion
+    chmod 0660 /dev/ion
+
+    # git 在 Windows 上会丢可执行位，这里兜底
+    chmod 0755 /system/bin/rebootedl.sh
+    chmod 0755 /system/bin/postrecoveryboot.sh
+    chmod 0755 /system/bin/twrp-crypto-check.sh
+
+    start vendor.qseecomd
+    start qseecom-service
+    start vendor.keymaster-4-1
+    start gatekeeper-1-0
