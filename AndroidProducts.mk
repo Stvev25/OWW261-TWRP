@@ -1,4 +1,4 @@
-﻿#
+#
 # OPPO Watch (OWW261) TWRP 设备树
 #
 

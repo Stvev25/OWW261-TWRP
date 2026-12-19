@@ -1,4 +1,4 @@
-﻿#
+#
 # OPPO Watch (OWW261) device config
 #
 # recovery/root/** 由 TARGET_RECOVERY_DEVICE_DIRS 自动拷进 recovery ramdisk：

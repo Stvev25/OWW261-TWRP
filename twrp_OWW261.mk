@@ -1,4 +1,4 @@
-﻿#
+#
 # TWRP product config - OPPO Watch (OWW261)
 #
 

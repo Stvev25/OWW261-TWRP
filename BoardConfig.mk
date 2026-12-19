@@ -1,4 +1,4 @@
-﻿#
+#
 # TWRP device tree - OPPO Watch (OWW261), Qualcomm monaco (SDW4100 class)
 # Pure 32-bit arm, A-only partitions, dynamic partitions inside /super.
 #
