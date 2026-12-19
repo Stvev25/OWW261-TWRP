@@ -1,12 +1,9 @@
-# 说明：实际出包用的是 twrp_builder 仓库的 nabu.yml（docker ubuntu:20.04 + 托管 runner）。
-# 本文件仅作"设备树自包含构建"的参考模板，默认不随 push 触发：
-#   1) 托管 runner 已没有 ubuntu-20.04/22.04 镜像，宿主机直接编会缺 focal 依赖
-#   2) AOSP 全量源码 30GB+，默认 runner 磁盘放不下
-# 需要时在 Actions 页面手动 Run workflow。
-name: Build TWRP (OWW261) [manual]
+﻿name: Build TWRP (OWW261)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
 
 permissions:
   contents: read
@@ -43,17 +40,12 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          for p in git gnupg flex bison build-essential zip unzip curl wget \
-                   zlib1g-dev gcc-multilib g++-multilib libc6-dev-i386 \
-                   libxml2-utils xsltproc fontconfig python-is-python3 \
-                   ccache rsync bc lz4 cpio libssl-dev lib32z1 lib32stdc++6; do
-            sudo apt-get install -y --no-install-recommends "$p" || echo "::warning::skip $p"
-          done
-          sudo apt-get install -y --no-install-recommends libncurses5 \
-            || sudo apt-get install -y --no-install-recommends libncurses6 || true
-          sudo apt-get install -y --no-install-recommends openjdk-11-jdk-headless \
-            || sudo apt-get install -y --no-install-recommends openjdk-17-jdk-headless \
-            || sudo apt-get install -y --no-install-recommends default-jdk || true
+          sudo apt-get install -y --no-install-recommends \
+            git gnupg flex bison build-essential zip unzip curl wget \
+            zlib1g-dev gcc-multilib g++-multilib libc6-dev-i386 \
+            lib32z1 lib32stdc++6 libxml2-utils xsltproc \
+            fontconfig python-is-python3 ccache rsync bc lz4 cpio \
+            openjdk-11-jdk-headless libssl-dev
           curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o /tmp/repo
           sudo install -m 755 /tmp/repo /usr/local/bin/repo
           gcc --version | head -1; python3 --version; repo --version | head -1
@@ -66,11 +58,53 @@ jobs:
           repo sync -j"$(nproc)" -c --no-clone-bundle --no-tags --force-sync
           df -h /
 
+      - name: Apply device patches (keymaster 4.1 fallback)
+        run: |
+          cd "$GITHUB_WORKSPACE/twrp"
+          shopt -s nullglob
+          patches=("$GITHUB_WORKSPACE"/patches/*.patch)
+          if [ ${#patches[@]} -eq 0 ]; then echo "!! patches/ 是空的"; exit 1; fi
+          for p in "${patches[@]}"; do
+            echo "=== applying $(basename "$p") ==="
+            patch -p1 --forward --batch -i "$p" || { echo "!! 补丁打不上: $p"; exit 1; }
+          done
+          echo "=== 验证补丁落点 ==="
+          grep -n "got @4.1::IKeymasterDevice/default directly" bootable/recovery/crypto/fscrypt/Keymaster.cpp
+          grep -n "skip 4.0 " bootable/recovery/crypto/fscrypt/Keymaster.cpp
+          grep -n "earlyBootEnded skipped" bootable/recovery/crypto/fscrypt/Keymaster.cpp
+          echo "=== 确认枚举函数已经不被调用（除注释外应无命中） ==="
+          grep -n "enumerateAvailableDevices" bootable/recovery/crypto/fscrypt/Keymaster.cpp || echo "OK: 已无调用"
+          sed -n '/^Keymaster::Keymaster/,/^    if (!hmacKeyGenerated)/p' bootable/recovery/crypto/fscrypt/Keymaster.cpp
+          echo "=== 0002 落点 ==="
+          grep -n "DBG km-upg" bootable/recovery/crypto/fscrypt/KeyStorage.cpp
+          echo "=== 0003 落点（硬件包裹密钥） ==="
+          grep -n "retrieveKeyHwWrapped" bootable/recovery/crypto/fscrypt/KeyStorage.cpp bootable/recovery/crypto/fscrypt/KeyStorage.h bootable/recovery/crypto/fscrypt/KeyUtil.cpp
+          grep -n "is_hw_wrapped_key_dir" bootable/recovery/crypto/fscrypt/FsCrypt.cpp
+          grep -n "hw-wrapped fallback" bootable/recovery/crypto/fscrypt/FsCrypt.cpp
+          echo "=== 0004 落点（keymaster 等待重试） ==="
+          grep -n "getKeymaster41WithRetry" bootable/recovery/crypto/fscrypt/Keymaster.cpp
+
+      - name: Diagnose TWRP sources
+        run: |
+          cd "$GITHUB_WORKSPACE/twrp"
+          echo "=== vendor/twrp ==="
+          ls -la vendor/twrp 2>/dev/null || echo "!! 没有 vendor/twrp"
+          echo "=== vendor/twrp/config ==="
+          ls -la vendor/twrp/config 2>/dev/null || echo "!! 没有 config 目录"
+          echo "=== common.mk 前 40 行 ==="
+          head -40 vendor/twrp/config/common.mk 2>/dev/null || echo "!! 没有 common.mk"
+          echo "=== common.mk 里的 PRODUCT_PACKAGES ==="
+          grep -n "PRODUCT_PACKAGES" vendor/twrp/config/common.mk 2>/dev/null | head -20 || true
+          echo "=== bootable/recovery 是不是 TWRP 的 ==="
+          ls bootable/recovery | head -10
+          grep -c "libguitwrp" bootable/recovery/Android.mk 2>/dev/null || true
       - name: Install device tree
         run: |
           mkdir -p twrp/device/oppo
           rsync -a --exclude .git --exclude .github --exclude twrp --exclude out --exclude "*.zip" "$GITHUB_WORKSPACE/" twrp/device/oppo/OWW261/
           chmod +x twrp/device/oppo/OWW261/recovery/root/system/bin/* || true
+          chmod +x twrp/device/oppo/OWW261/prebuilt/vendor/bin/qseecomd || true
+          chmod +x twrp/device/oppo/OWW261/prebuilt/vendor/bin/hw/* || true
           find twrp/device/oppo/OWW261 -maxdepth 2 -type d | sort
 
       - name: Build recoveryimage
@@ -82,10 +116,40 @@ jobs:
           lunch twrp_OWW261-eng
           m recoveryimage -j"$(nproc)"
           ls -la out/target/product/OWW261/*.img
-          echo "=== 诊断: recovery root ==="
+          echo "=== 诊断: recovery root 内容 ==="
           du -sh out/target/product/OWW261/recovery/root || true
-          ls -la out/target/product/OWW261/recovery/root/system/lib/libhidlbase.so 2>/dev/null || echo "!! 没有 libhidlbase"
-          ls -la out/target/product/OWW261/recovery/root/system/bin/twrp 2>/dev/null || echo "!! 没有 twrp"
+          ls out/target/product/OWW261/recovery/root/system/bin 2>/dev/null | head -20 || true
+          ls -la out/target/product/OWW261/recovery/root/system/bin/twrp 2>/dev/null || echo "!! 没有 system/bin/twrp"
+          echo "=== 诊断: crypto 相关（这一版必须都在） ==="
+          R=out/target/product/OWW261/recovery/root
+          check() { # $1=名字 之后是候选路径
+            n="$1"; shift
+            for f in "$@"; do [ -e "$R/$f" ] && { echo "OK   $f"; return 0; }; done
+            echo "MISS $n"; MISSING="$MISSING $n"
+          }
+          MISSING=""
+          check keystore system/bin/keystore
+          check keystore_auth system/bin/keystore_auth
+          check start-keymaster.sh system/bin/start-keymaster.sh
+          check system-vintf-manifest system/etc/vintf/manifest.xml
+          check vendor-vintf-manifest vendor/etc/vintf/manifest.xml
+          check qseecomd vendor/bin/qseecomd
+          check keymaster-service vendor/bin/hw/android.hardware.keymaster@4.1-service-qti
+          check gatekeeper-service vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti
+          check qseecom-service vendor/bin/hw/vendor.qti.hardware.qseecom@1.0-service
+          check libtwrpfscrypt system/lib/libtwrpfscrypt.so
+          check libcryptfsfde system/lib/libcryptfsfde.so
+          check keymaster30 system/lib/android.hardware.keymaster@3.0.so vendor/lib/android.hardware.keymaster@3.0.so
+          check keymaster40 system/lib/android.hardware.keymaster@4.0.so vendor/lib/android.hardware.keymaster@4.0.so
+          check keymaster41 system/lib/android.hardware.keymaster@4.1.so vendor/lib/android.hardware.keymaster@4.1.so
+          check gatekeeper10 system/lib/android.hardware.gatekeeper@1.0.so vendor/lib/android.hardware.gatekeeper@1.0.so
+          check libion system/lib/libion.so vendor/lib/libion.so
+          check libQSEEComAPI vendor/lib/libQSEEComAPI.so
+          echo "=== 诊断: ramdisk 里所有 keymaster/gatekeeper/qseecom 文件 ==="
+          find "$R" -maxdepth 4 -name "*keymaster*" -o -maxdepth 4 -name "*gatekeeper*" -o -maxdepth 4 -name "*qseecom*" | sort || true
+          echo "=== 诊断: init rc 里的 crypto 服务 ==="
+          grep -n "keystore\|keymaster\|qseecom\|gatekeeper\|enforce" "$R/init.recovery.qcom.rc" | head -40 || true
+          if [ -n "$MISSING" ]; then echo "!! 缺件:$MISSING"; exit 1; fi
 
       - name: Upload flashable image
         uses: actions/upload-artifact@v4

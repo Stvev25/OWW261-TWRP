@@ -1,4 +1,4 @@
-#!/system/bin/sh
+﻿#!/system/bin/sh
 #
 # OWW261 进入 EDL（9008）的兜底脚本。
 # TWRP 的 Reboot -> EDL 会优先执行 /system/bin/rebootedl.sh（如果存在），

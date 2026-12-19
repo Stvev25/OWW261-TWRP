@@ -1,4 +1,4 @@
-# OPPO Watch X (OWW231) - TWRP 挂载表（v2 格式）
+﻿# OPPO Watch (OWW261) - TWRP 挂载表（v2 格式）
 #
 # TWRP 优先读 /etc/twrp.fstab；读不到才退回 /etc/recovery.fstab。
 # 这一份必须用 TWRP 的 flags 语法，Mount / Backup / Wipe 页面都是从它生成的。
@@ -9,11 +9,17 @@
 #   * 本机没有 odm、没有 SD 卡槽，不要再写进去（写了只会报 mount 失败）
 #   * system/system_ext/vendor/product 这四个镜像带 ext4 的 shared_blocks 特性，
 #     内核只允许只读挂载（rw 会直接 EINVAL），所以必须加 fsflags=ro
-#   * /data 是 f2fs + FBE（wrappedkey_v0），没有 metadata 加密。
-#     fileencryption= 必须留着：partition.cpp 用它设 fbe.contents / fbe.filenames，
-#     Decrypt_User 算 gatekeeper 口令 hash 要用；缺了就是“密码对也解不开”。
-#     不要写 metadata_encryption= / keydirectory=（原厂 fstab 里没有，写了反而会去解
-#     一个不存在的 metadata 层，报 Unable to decrypt metadata encryption）。
+#   * /data 是纯 FBE（fscrypt + wrappedkey_v0），没有 metadata 加密（dm-default-key）。
+#     原厂 fstab 只有 fileencryption=，没有 keydirectory= / metadata_encryption=。
+#     metadata_encryption= 千万不要加（会去解一层不存在的 metadata，日志报
+#     “Unable to decrypt metadata encryption”）。但 keydirectory= 要加，而且必须是
+#     /data/unencrypted/key —— 这是非 metadata 加密 FBE 的默认密钥目录，原厂 fstab
+#     没写只是因为它就是默认值。TWRP 的 partition.cpp 里 Set_FBE_Status() 只有在
+#     Key_Directory 非空时才把 Is_FBE 置 1，不写的话解密界面不会按 FBE 走。
+#     fileencryption= 用来设置 fbe.contents / fbe.filenames，Decrypt_User 算
+#     gatekeeper 口令 hash 时需要。
+#   * /recovery 刻意不带 flashimg=1：本树不提供"覆盖官方 recovery"的能力，
+#     Install → Install Image 里选不到 recovery 分区，也没有 install-twrp.sh 脚本。
 #
 # mount_point        fstype   device                                    flags
 
@@ -26,11 +32,9 @@
 # ---- 物理分区 ----
 /super               emmc     /dev/block/bootdevice/by-name/super       flags=display="Super";backup=0;flashimg=1
 /boot                emmc     /dev/block/bootdevice/by-name/boot        flags=display="Boot";backup=1;flashimg=1
-/recovery            emmc     /dev/block/bootdevice/by-name/recovery    flags=display="Recovery";backup=1;flashimg=1
+/recovery            emmc     /dev/block/bootdevice/by-name/recovery    flags=display="Recovery";backup=1
 /misc                emmc     /dev/block/bootdevice/by-name/misc        flags=display="Misc";backup=0
 /cache               ext4     /dev/block/bootdevice/by-name/cache       flags=display="Cache";wipeingui;backup=1
 /metadata            ext4     /dev/block/bootdevice/by-name/metadata    flags=display="Metadata";backup=0
-# /persist 这一条默认注释：本机 GPT 未验证是否有独立 persist 分区。
-# 实机 `adb shell ls /dev/block/bootdevice/by-name` 里有 persist 再取消注释。
-# /persist            ext4     /dev/block/bootdevice/by-name/persist     flags=display="Persist";backup=0
-/data                f2fs     /dev/block/bootdevice/by-name/userdata    flags=display="Data";backup=1;wipeingui;fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized+wrappedkey_v0
+/persist             ext4     /dev/block/bootdevice/by-name/persist     flags=display="Persist";backup=0
+/data                f2fs     /dev/block/bootdevice/by-name/userdata    flags=display="Data";backup=1;wipeingui;fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized+wrappedkey_v0;keydirectory=/data/unencrypted/key

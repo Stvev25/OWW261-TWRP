@@ -1,6 +1,6 @@
-# /data FBE 解密崩溃的定位与修复（2026-12-17 实机）
+﻿# /data FBE 解密崩溃的定位与修复（2026-12-17 实机）
 
-适用：OWW251 / OWW231 / OWW261（三棵树通用），TWRP 3.7.0_11，Android 11，SoC monaco / SW5100。
+适用：OWW261 / OWW231 / OWW261（三棵树通用），TWRP 3.7.0_11，Android 11，SoC monaco / SW5100。
 全部结论来自真机 adb 抓到的日志，不是推测。
 
 ---

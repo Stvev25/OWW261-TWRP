@@ -1,5 +1,5 @@
-#!/system/bin/sh
-# TWRP /data 解密自检（OPPO Watch OWW251 / OWW231 / OWW261 通用）
+﻿#!/system/bin/sh
+# TWRP /data 解密自检（OPPO Watch OWW261 / OWW231 / OWW261 通用）
 # 在 TWRP 终端里直接跑：twrp-crypto-check.sh
 # 输出同时写一份到 /tmp/crypto-check.log，方便 adb pull。
 

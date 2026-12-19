@@ -1,34 +1,69 @@
-# OWW261 关键属性（取自 recovery.img ramdisk 的 build_default.prop / default.prop）
+﻿# OWW261 关键属性（取自 recovery.img ramdisk 的 default.prop / build_default.prop）
+# 注意：default.prop 前半段是 Qualcomm monaco_go 参考板默认值，真正的机型信息在 build_default.prop
 
-build_default.prop  ro.product.device=OWW261
-build_default.prop  ro.product.name=OWW261
-build_default.prop  ro.product.model=OWW261
-build_default.prop  ro.product.brand=OPPO
-build_default.prop  ro.product.manufacturer=OPPO
-build_default.prop  ro.product.hardware=XJ911
-build_default.prop  ro.separate.soft=23912
-build_default.prop  ro.bootloader=OWW261-OWW261_11_A.221_261009
-build_default.prop  ro.build.fingerprint=OPPO/OWW261/OWW261:11/RKQ1.220916.001.11_A.318.261019124757/01:user/release-keys
-build_default.prop  ro.build.display.id=OWW261_11_A.221
-build_default.prop  ro.build.version.ota=OWW261_11.A.221_2210_202610092014
-build_default.prop  ro.build.id=RKQ1.220916.001.11_A.318.261019124757
-build_default.prop  ro.build.date=2026-10-09 20:40:49 CST
-build_default.prop  ro.vendor.build.policy=systemVersion=V7.1&firmwareVersion=A210
-build_default.prop  ro.build.version.opporom=V7.1
+build_default.prop  ro.bootimage.build.fingerprint=OPPO/OWW261/OWW261:11/RKQ1.220916.001.11_A.87.250318010337/01:user/release-keys
+build_default.prop  ro.bootloader=OWW261-OWW261_11_A.87_250318
+build_default.prop  ro.build.date=Tue Mar 18 01:03:37 CST 2025
+build_default.prop  ro.build.date.utc=1742231017
+build_default.prop  ro.build.date.ymd=250318
+build_default.prop  ro.build.date.Ymd=250318
+build_default.prop  ro.build.date.YmdHM=202503180024
+build_default.prop  ro.build.display.id=OWW261_11_A.87
+build_default.prop  ro.build.id=RKQ1.220916.001.11_A.87.250318010337
+build_default.prop  ro.build.version.opporom=V7.0
+build_default.prop  ro.build.version.ota=OWW261_11.A.87_0870_202503180024
+build_default.prop  ro.oplus.boot1.ota=true
+build_default.prop  ro.oplus.mcutype=bes
+build_default.prop  ro.oplus.regionmark=CN
+build_default.prop  ro.oplus.wear.oppo.product=true
+build_default.prop  ro.oplus.wear.screen.round.big=true
+build_default.prop  ro.oplus.wear.screen.round=true
 build_default.prop  ro.oppo.market.name=OPPO Watch
 build_default.prop  ro.oppo.regionmark=CN
-
-default.prop        ro.board.platform=monaco
-default.prop        ro.hardware=qcom（ro.boot.hardware）
-default.prop        ro.sf.lcd_density=320
-default.prop        ro.build.version.release=11
-default.prop        ro.build.version.sdk=30
-default.prop        ro.build.version.security_patch=2024-03-05
-default.prop        ro.boot.dynamic_partitions=true
-default.prop        ro.crypto.volume.filenames_mode=aes-256-cts
-default.prop        ro.hardware.egl=adreno / ro.hardware.vulkan=adreno
-default.prop        ro.hardware.nfc_nci=nqx.default
-
-# 屏幕：466×466 圆形（1.43" AMOLED，326ppi）
-# 圆形标志位 ro.oplus.wear.screen.round 只在 OWW261 里出现（true），
-# OWW221 没有这一项 → 两套树的 TW_ROUND_SCREEN 分别设为 true（见 BoardConfig.mk）
+build_default.prop  ro.product.brand=OPPO
+build_default.prop  ro.product.device=OWW261
+build_default.prop  ro.product.hardware=XK911
+build_default.prop  ro.product.manufacturer=OPPO
+build_default.prop  ro.product.model=OWW261
+build_default.prop  ro.product.name=OWW261
+build_default.prop  ro.separate.soft=24908
+build_default.prop  ro.vendor.build.fingerprint=OPPO/OWW261/OWW261:11/RKQ1.220916.001.11_A.87.250318010337/01:user/release-keys
+default.prop  persist.sys.timezone=Asia/Shanghai
+default.prop  ro.board.platform=monaco
+default.prop  ro.boot.dynamic_partitions=true
+default.prop  ro.bootimage.build.fingerprint=qti/monaco_go/monaco_go:11/RKQ1.220916.001/324:user/release-keys
+default.prop  ro.build.date=Tue Mar 18 00:39:05 CST 2025
+default.prop  ro.build.date.utc=1742229545
+default.prop  ro.build.flavor=monaco_go-user
+default.prop  ro.build.host=dg02-tools-iotbuild6
+default.prop  ro.build.id=RKQ1.220916.001
+default.prop  ro.build.type=user
+default.prop  ro.build.user=iot_watch
+default.prop  ro.build.version.release=11
+default.prop  ro.build.version.release_or_codename=11
+default.prop  ro.build.version.sdk=30
+default.prop  ro.build.version.security_patch=2024-03-05
+default.prop  ro.config.low_ram=true
+default.prop  ro.crypto.allow_encrypt_override=true
+default.prop  ro.crypto.dm_default_key.options_format.version=2
+default.prop  ro.crypto.set_dun=true
+default.prop  ro.crypto.volume.filenames_mode=aes-256-cts
+default.prop  ro.crypto.volume.metadata.method=dm-default-key
+default.prop  ro.hardware.egl=adreno
+default.prop  ro.hardware.nfc_nci=nqx.default
+default.prop  ro.hardware.vulkan=adreno
+default.prop  ro.minui.pixel_format=RGBX_8888
+default.prop  ro.product.board=monaco
+default.prop  ro.product.cpu.abi2=armeabi
+default.prop  # ro.product.cpu.abi and ro.product.cpu.abi2 are obsolete,
+default.prop  ro.product.cpu.abi=armeabi-v7a
+default.prop  ro.product.cpu.abilist32=armeabi-v7a,armeabi
+default.prop  ro.product.cpu.abilist64=
+default.prop  ro.product.cpu.abilist=armeabi-v7a,armeabi
+default.prop  ro.product.first_api_level=30
+default.prop  ro.sf.lcd_density=320
+default.prop  ro.treble.enabled=true
+default.prop  ro.vendor.build.fingerprint=qti/monaco_go/monaco_go:11/RKQ1.220916.001/324:user/release-keys
+default.prop  ro.vendor.build.security_patch=2024-03-05
+default.prop  ro.vndk.version=30
+default.prop  # use ro.product.cpu.abilist instead.

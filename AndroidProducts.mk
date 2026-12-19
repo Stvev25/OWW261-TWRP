@@ -1,5 +1,5 @@
-#
-# OPPO Watch X (OWW261) TWRP 设备树
+﻿#
+# OPPO Watch (OWW261) TWRP 设备树
 #
 
 PRODUCT_MAKEFILES := \
