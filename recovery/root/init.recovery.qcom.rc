@@ -157,3 +157,32 @@ service twrp-log-saver /system/bin/sh /system/bin/twrp-log-saver.sh
 on boot
     chmod 0755 /system/bin/twrp-log-saver.sh
     start twrp-log-saver
+
+# ---------------------------------------------------------------------------
+# fastbootd：从 adb 切过来时 sys.usb.ffs.ready 还是 adbd 留下的 1，
+# TWRP init.rc 的绑定块（config=fastboot && ffs.ready=1）会立刻执行，
+# 而这时 fastbootd 还没打开 /dev/usb-ffs/fastboot/ep0 -> write UDC 失败(EINVAL)，
+# 之后 fastbootd 再把 ffs.ready 置 1 也不是属性变化，绑定块不会重跑 -> 电脑看不到设备。
+# 所以进 fastboot 时先解绑、清 ffs.ready，等 fastbootd 自己置 1 再绑。
+# （这段原来在 init.recovery.usb.rc 里，随 5bc6212 删 usb.rc 一起丢了）
+# ---------------------------------------------------------------------------
+on property:sys.usb.config=fastboot && property:sys.usb.configfs=1
+    stop adbd
+    write /config/usb_gadget/g1/UDC "none"
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    setprop sys.usb.ffs.ready 0
+    start fastbootd
+
+on property:init.svc.adbd=stopped
+    setprop sys.usb.ffs.ready 0
+
+on property:sys.usb.ffs.ready=1 && property:sys.usb.config=fastboot && property:sys.usb.configfs=1
+    write /config/usb_gadget/g1/UDC "none"
+    rm /config/usb_gadget/g1/configs/b.1/f1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    write /config/usb_gadget/g1/idProduct 0x4EE0
+    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "fastboot"
+    symlink /config/usb_gadget/g1/functions/ffs.fastboot /config/usb_gadget/g1/configs/b.1/f1
+    write /config/usb_gadget/g1/UDC ${sys.usb.controller}
+    setprop sys.usb.state ${sys.usb.config}

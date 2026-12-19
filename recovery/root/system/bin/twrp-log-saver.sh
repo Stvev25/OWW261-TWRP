@@ -49,7 +49,11 @@ fi
 # USB 兜底：TWRP 自己没把 sys.usb.config 设起来时，硬推一次 adb
 # （UDC 名已确认是 4e00000.dwc3，写在 init.recovery.qcom.rc 的 on init 里）
 sleep 20
-if [ -z "$(getprop sys.usb.state)" ] || [ "$(getprop sys.usb.state)" = "none" ]; then
+# 注意：fastboot 模式下 sys.usb.state 在 fastbootd 绑好之前一直是空，
+# 这时候推 adb 会把 fastbootd 顶掉（电脑上永远看不到 fastboot 设备）。
+if [ "$(getprop sys.usb.config)" = "fastboot" ] || [ "$(getprop tw_fastboot_mode)" = "1" ]; then
+    :
+elif [ -z "$(getprop sys.usb.state)" ] || [ "$(getprop sys.usb.state)" = "none" ]; then
     setprop sys.usb.configfs 1
     setprop sys.usb.config adb
 fi
