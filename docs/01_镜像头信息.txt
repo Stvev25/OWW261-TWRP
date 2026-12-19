@@ -1,30 +1,45 @@
-# recovery.img 解析结果
-# 文件: recovery.img  大小: 67108864 (64 MB)
-# 类型: Android boot image (AOSP), AVBv2 签名尾部
+# OWW261 recovery.img / boot.img 解析结果
+# 这两个镜像是本次设备树的唯一数据来源（2026-10 固件）
 
-magic                  ANDROID!
-image type             AOSP
-header_version         2
-page_size              4096
-kernel_size            14141032
-kernel_offset          0x00008000
-ramdisk_size           11695520
-ramdisk_offset         0x01000000
-ramdisk_comp           gzip
-second_size            0
-tags_offset            0x00000100
-dtb_size               250567
-dtb_offset             0x01f00000
-recovery_dtbo_size     586456
-recovery_dtbo_offset   25845760
-os_version             11.0.0
-os_patch_level         2024-03
-board name             (空)
+recovery.img            67108864 字节（64 MiB，AVBv2 签名尾部）
+boot.img                33554432 字节（32 MiB）
 
-# cmdline
-console=ttyMSM0,115200n8 earlycon=msm_geni_serial,0x4a98000 androidboot.hardware=qcom androidboot.console=ttyMSM0 androidboot.memcg=1 lpm_levels.sleep_disabled=1 video=vfb:640x400,bpp=32,memsize=3072000 msm_rtb.filter=0x237 service_locator.enable=1 swiotlb=2048 vmalloc=300M loop.max_part=7 iptable_raw.raw_before_defrag=1 ip6table_raw.raw_before_defrag=1 cgroup.memory=nokmem,nosocket buildvariant=user
+magic                   ANDROID!
+header_version          2
+page_size               4096
+kernel_size             14212272
+kernel_offset           0x00008000
+ramdisk_size            11755910
+ramdisk_offset          0x01000000
+ramdisk_comp            gzip（newc cpio）
+second_size             0
+tags_offset             0x00000100
+dtb_size                257441
+dtb_offset              0x01f00000
+recovery_dtbo_size      302683
+recovery_dtbo_offset    25976832
+os_version              11.0.0
+os_patch_level          2024-03
+board name              （空）
+
+# cmdline（boot 与 recovery 一致）
+console=ttyMSM0,115200n8 earlycon=msm_geni_serial,0x4a98000 androidboot.hardware=qcom
+androidboot.console=ttyMSM0 androidboot.memcg=1 lpm_levels.sleep_disabled=1
+video=vfb:640x400,bpp=32,memsize=3072000 msm_rtb.filter=0x237 service_locator.enable=1
+swiotlb=2048 vmalloc=300M loop.max_part=7 iptable_raw.raw_before_defrag=1
+ip6table_raw.raw_before_defrag=1 cgroup.memory=nokmem,nosocket buildvariant=user
 
 # 内核
-32-bit ARM zImage（file: Linux kernel ARM boot executable zImage, little-endian）
+32-bit ARM zImage（Linux kernel ARM boot executable zImage, little-endian）
+boot.img 与 recovery.img 里的 zImage 逐字节相同（md5 一致）
+构建时间 2026-10-09 20:40:49
+
 # ramdisk
-gzip 压缩 newc cpio，解包后 19569152 字节
+解包后 617 个节点，system-as-root 布局，含 system/etc/recovery.fstab、
+init.recovery.qcom.rc、build_default.prop（机型属性都在这里）
+
+# 跨机型对比（同一批固件）
+dtb.img / dtbo.img 在 OWW221 与 OWW261 之间逐字节相同（md5 一致）
+→ 两台机器是同一块板（monaco）、同一套面板/触摸（ftsl/panel）配置；
+  真正不同的只有内核 zImage 与 build_default.prop。
+  这也是两套树可以共用一份 dtb/dtbo、只换 zImage 与属性的依据。
