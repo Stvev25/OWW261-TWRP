@@ -14,6 +14,12 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.twrp.target.devices=OWW261
 
 # ---------------------------------------------------------------------------
+# MCU 速查脚本：文件放在设备树 system/bin/，构建时拷进 recovery ramdisk 的
+# /system/bin，刷完机在 TWRP Terminal 里直接敲 mcuupdater_help 看用法。
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/system/bin/mcuupdater_help:$(TARGET_COPY_OUT_RECOVERY)/root/system/bin/mcuupdater_help
+
+# ---------------------------------------------------------------------------
 # crypto blobs（从本机 /vendor、/system 提取，32 位）
 # ---------------------------------------------------------------------------
 PRODUCT_COPY_FILES += \
