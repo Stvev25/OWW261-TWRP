@@ -1,0 +1,130 @@
+#!/system/bin/sh
+#
+# mcuupdater_help —— MCU 刷写 / 诊断速查
+#
+# 放在 recovery 的 /system/bin 下，刷进 TWRP 后直接在终端敲：
+#   mcuupdater_help
+#
+# 只打印用法并检查工具、固件是否在位，不改任何东西。
+# 手表屏幕窄，所有行控制在 40 字符内。
+#
+
+DEV=$(getprop ro.product.device)
+[ -z "$DEV" ] && DEV=$(getprop ro.build.product)
+[ -z "$DEV" ] && DEV=unknown
+PRJ=$(getprop ro.separate.soft)
+
+FW=/vendor/firmware/mcufirmware
+FWP=$FW/$DEV
+FWS=/sdcard/firmware/$DEV
+
+echo "==== MCU 速查 ===="
+echo "设备 $DEV  项目 ${PRJ:-?}"
+
+echo
+echo "-- MCU 版本 --"
+for p in vendor.mcu.sshubVer vendor.mcu.m55Ver \
+         vendor.mcu.bthVer vendor.mcu.wfVer \
+         vendor.mcu.systemVer; do
+    v=$(getprop $p)
+    [ -n "$v" ] && echo "  ${p#vendor.mcu.} = $v"
+done
+
+echo
+echo "-- 工具位置 --"
+for b in mcuupdater mcujlink oppo_mcu_diag \
+         openocd i2ctransfer; do
+    p=""
+    for d in /vendor/bin /system/bin /sbin; do
+        [ -x "$d/$b" ] && p="$d/$b" && break
+    done
+    if [ -n "$p" ]; then
+        echo "  OK  $b"
+    else
+        echo "  --  $b 缺失"
+    fi
+done
+
+echo
+echo "-- 固件目录 --"
+if [ -f "$FWP/config.txt" ]; then
+    echo "  OK  $FWP"
+elif [ -d "$FWP" ]; then
+    echo "  ??  $DEV 目录里无 config.txt"
+else
+    echo "  --  没有 $DEV 固件目录"
+fi
+[ -d "$FWS" ] && echo "  OK  备选 $FWS"
+echo "  (固件只在官方 OTA 里)"
+
+echo
+echo "-- 看状态（只读）--"
+echo "mcujlink              MCU 日志"
+echo "mcujlink logcat       抓日志到"
+echo "                      /data/oppo_log"
+echo "mcujlink stop         停止抓"
+echo "mcujlink rbflash      回读 flash"
+echo "switch_mcu_jtag.sh    切JTAG"
+echo "                      dump PC/LR/SP"
+echo "dump_mcu_i2c.sh       I2C dump 内存"
+echo "                      和任务栈"
+echo "dump_mcu_irq.sh       触发 IRQ dump"
+echo "mcujlink bitreverse   查位反转"
+echo "AT: setprop debug.mcu_atcmd xxx"
+echo "    run_mcu_atcmd.sh"
+
+echo
+echo "-- 刷写 A：UART（MCU 活着）--"
+echo "mcuupdater download all"
+echo "mcuupdater download m55"
+echo "mcuupdater download sshub"
+echo "mcuupdater download bth"
+echo "mcuupdater download system_img"
+echo "mcuupdater download wf_img"
+echo "mcuupdater download dsp"
+echo "  通道 /dev/ttyHS0"
+echo "  要求 MCU 能 handshake"
+
+echo
+echo "-- 刷写 B：SWD（MCU 死了）--"
+echo "mcujlink eraseall     全擦"
+echo "mcujlink download all 全量重烧"
+echo "mcujlink download mcu"
+echo "mcujlink download ui"
+echo "mcujlink download gps"
+echo "mcujlink download font"
+echo "  通道 /dev/swd"
+echo "  设备不存在先跑："
+echo "  daplink-kernel &"
+
+echo
+echo "-- 兜底：JTAG --"
+echo "switch_mcu_jtag.sh"
+echo "openocd -f <cfg>"
+
+echo
+echo "-- 版本块 oplusreserve1 --"
+echo "偏移 0x465C00 = bs512 skip9008"
+R=/dev/block/bootdevice/by-name/oplusreserve1
+[ ! -e "$R" ] && R=/dev/block/by-name/oplusreserve1
+echo "块设备:"
+echo "  $R"
+echo "备份:"
+echo "  dd if=$R"
+echo "    of=/sdcard/mcuver.bak \\"
+echo "    bs=512 skip=9008 count=1"
+echo "清零(恢复会重刷):"
+echo "  dd if=/dev/zero \\"
+echo "    of=$R \\"
+echo "    bs=512 skip=9008 count=1 \\"
+echo "    conv=notrunc"
+
+echo
+echo "-- 顺序建议 --"
+echo "1 看日志 / dump 崩点"
+echo "2 清版本块后重启"
+echo "3 mcuupdater download all"
+echo "4 不行 mcujlink eraseall"
+echo "   + download all"
+echo "5 再不行 JTAG/openocd"
+echo "=================="
