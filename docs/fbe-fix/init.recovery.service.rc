@@ -1,7 +1,0 @@
-# 放到 recovery/root/init.recovery.service.rc
-# 作用：在 TWRP 主程序之前插一层 shell（recboot.sh），先把 logd / hwservicemanager / keymaster 拉起来。
-# 注意：下面三行必须与 TWRP 自带 init.rc 里的 "service recovery" 定义保持一致（socket / seclabel 不能改），
-#       只把 exec 目标从 /system/bin/recovery 换成 recboot.sh。
-service recovery /system/bin/sh /system/bin/recboot.sh
-    socket recovery stream 422 system system
-    seclabel u:r:recovery:s0

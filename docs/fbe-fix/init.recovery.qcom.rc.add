@@ -1,7 +1,0 @@
-# 追加到 recovery/root/init.recovery.qcom.rc 的 on init 里，必须放在最前面：
-on init
-    # 1) SELinux 必须 early permissive。
-    #    Enforcing 时 hwservicemanager 打不开 /dev/binder，自己先 abort：
-    #      "Binder driver '/dev/binder' could not be opened.  Terminating."
-    #    结果 TWRP 的 Keymaster() 拿不到 ServiceManager，CHECK 失败 -> SIGABRT -> 每 5s 重启。
-    write /sys/fs/selinux/enforce 0
