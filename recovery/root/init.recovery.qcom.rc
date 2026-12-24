@@ -136,9 +136,12 @@ on boot
     chmod 0755 /vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti
     chmod 0755 /vendor/bin/hw/vendor.qti.hardware.qseecom@1.0-service
 
-    # 开机先清一次 BCB：万一上次没清干净（ABL 读到 boot-recovery 就一直进
-    # recovery），这一步能把它挽救回来，之后 Reboot → System 才出得去。
-    exec /system/bin/sh /system/bin/fix-bcb.sh
+    # 注意：这里绝不能在 on boot 清 misc/BCB！
+    # adb reboot fastboot 是 init 把 --fastboot 写进 misc 再重启回 recovery，
+    # 由 TWRP startupArgs 从 misc 读出 --fastboot 后进入 fastbootd。
+    # 提前清掉 misc 会让 TWRP 退回普通主界面。
+    # BCB 清理改到 TWRP 读完参数之后（postrecoveryboot.sh / postfastboot.sh），
+    # 以及 Reboot->System 前的 rebootsystem.sh。
 
     start vendor.qseecomd
     start qseecom-service
@@ -159,30 +162,11 @@ on boot
     start twrp-log-saver
 
 # ---------------------------------------------------------------------------
-# fastbootd：从 adb 切过来时 sys.usb.ffs.ready 还是 adbd 留下的 1，
-# TWRP init.rc 的绑定块（config=fastboot && ffs.ready=1）会立刻执行，
-# 而这时 fastbootd 还没打开 /dev/usb-ffs/fastboot/ep0 -> write UDC 失败(EINVAL)，
-# 之后 fastbootd 再把 ffs.ready 置 1 也不是属性变化，绑定块不会重跑 -> 电脑看不到设备。
-# 所以进 fastboot 时先解绑、清 ffs.ready，等 fastbootd 自己置 1 再绑。
-# （这段原来在 init.recovery.usb.rc 里，随 5bc6212 删 usb.rc 一起丢了）
+# USB / fastbootd 绑定交给 TWRP 自带 /init.rc 的 configfs 触发器统一处理：
+#   sys.usb.config=none   -> UDC none、stop adbd/fastbootd、ffs.ready=0、删 b.1/f1
+#   sys.usb.config=adb    -> start adbd，等 adbd 把 ffs.ready 置 1 再绑 ffs.adb
+#   sys.usb.config=fastboot -> start fastbootd，等 fastbootd 把 ffs.ready 置 1 再绑 ffs.fastboot
+# 这里不要再写 setprop sys.usb.ffs.ready 0 或重复绑定的触发块：
+# init.svc.adbd=stopped 清 ffs.ready 会和新 adbd/fastbootd 刚置的 1 抢时序，
+# 一旦它后执行 ffs.ready 就永远卡在 0，触发器不再跑、USB 不枚举（adb 无反应）。
 # ---------------------------------------------------------------------------
-on property:sys.usb.config=fastboot && property:sys.usb.configfs=1
-    stop adbd
-    write /config/usb_gadget/g1/UDC "none"
-    rm /config/usb_gadget/g1/configs/b.1/f1
-    rm /config/usb_gadget/g1/configs/b.1/f2
-    setprop sys.usb.ffs.ready 0
-    start fastbootd
-
-on property:init.svc.adbd=stopped
-    setprop sys.usb.ffs.ready 0
-
-on property:sys.usb.ffs.ready=1 && property:sys.usb.config=fastboot && property:sys.usb.configfs=1
-    write /config/usb_gadget/g1/UDC "none"
-    rm /config/usb_gadget/g1/configs/b.1/f1
-    rm /config/usb_gadget/g1/configs/b.1/f2
-    write /config/usb_gadget/g1/idProduct 0x4EE0
-    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "fastboot"
-    symlink /config/usb_gadget/g1/functions/ffs.fastboot /config/usb_gadget/g1/configs/b.1/f1
-    write /config/usb_gadget/g1/UDC ${sys.usb.controller}
-    setprop sys.usb.state ${sys.usb.config}

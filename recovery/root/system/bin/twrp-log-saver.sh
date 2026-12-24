@@ -46,17 +46,8 @@ else
     LOGDIR_OK=0
 fi
 
-# USB 兜底：TWRP 自己没把 sys.usb.config 设起来时，硬推一次 adb
-# （UDC 名已确认是 4e00000.dwc3，写在 init.recovery.qcom.rc 的 on init 里）
-sleep 20
-# 注意：fastboot 模式下 sys.usb.state 在 fastbootd 绑好之前一直是空，
-# 这时候推 adb 会把 fastbootd 顶掉（电脑上永远看不到 fastboot 设备）。
-if [ "$(getprop sys.usb.config)" = "fastboot" ] || [ "$(getprop tw_fastboot_mode)" = "1" ]; then
-    :
-elif [ -z "$(getprop sys.usb.state)" ] || [ "$(getprop sys.usb.state)" = "none" ]; then
-    setprop sys.usb.configfs 1
-    setprop sys.usb.config adb
-fi
+# 不在 log-saver 里强推 sys.usb.config：setprop 成相同值不会触发属性事件，
+# 而在切换过程中强推又会把 fastboot/adb 顶掉。只记录状态用于诊断。
 
 # 环境快照：解密实验每一轮都要看的几项（崩溃循环时这些就是全部线索）
 diag() {
@@ -64,7 +55,9 @@ diag() {
     {
         echo "--- date ---"; date
         echo "--- selinux ---"; cat /sys/fs/selinux/enforce 2>&1; getenforce 2>&1
-        echo "--- props ---"; getprop 2>/dev/null | grep -Ei "crypto|keymaster|gatekeeper|init.svc|vintf|usb.state"
+        echo "--- props ---"; getprop 2>/dev/null | grep -Ei "crypto|keymaster|gatekeeper|init.svc|vintf|usb\.state|usb\.config|usb\.ffs|usb\.controller|ro\.boot\.usb|ro\.debuggable"
+        echo "--- UDC ---"; cat /config/usb_gadget/g1/UDC 2>&1; ls -l /config/usb_gadget/g1/configs/b.1/ 2>&1
+        echo "--- ffs svc ---"; for s in adbd fastbootd recovery; do echo "  init.svc.$s = $(getprop init.svc.$s)"; done
         echo "--- 服务状态 ---"
         for s in hwservicemanager servicemanager vndservicemanager \
                  vendor.qseecomd qseecom-service vendor.keymaster-4-1 gatekeeper-1-0 \

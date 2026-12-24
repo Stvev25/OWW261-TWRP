@@ -14,4 +14,8 @@ rm -f /vendor/etc/init/vendor_flash_recovery.rc
 rm -f /system/recovery-from-boot.p
 rm -f /system/bin/install-recovery.sh
 rm -f /system/etc/install-recovery.sh
+# TWRP 此刻已在 startupArgs 中读完 misc BCB，可以安全清理 misc + para，
+# 防止下次重启（含 adb reboot 直接重启进系统）被旧 boot-recovery 拉回 TWRP。
+/system/bin/fix-bcb.sh
+sync
 exit 0
