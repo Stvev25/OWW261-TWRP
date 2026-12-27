@@ -18,15 +18,20 @@ while [ ! -e /dev/qseecom ] && [ $n -lt 40 ]; do
 done
 echo "qseecom node: $(ls -l /dev/qseecom 2>&1)"
 
+# 兼容 init 启动和 shell 启动两种方式：同时检查 init.svc 和 pidof
 n=0
-while [ "$(getprop init.svc.qseecom-service)" != "running" ] && [ $n -lt 40 ]; do
+while [ "$(getprop init.svc.qseecom-service)" != "running" ] && \
+      ! pidof vendor.qti.hardware.qseecom@1.0-service >/dev/null 2>&1 && \
+      [ $n -lt 10 ]; do
     n=$((n + 1))
     sleep 1
 done
 echo "init.svc.qseecom-service=$(getprop init.svc.qseecom-service)"
 echo "init.svc.vendor.qseecomd=$(getprop init.svc.vendor.qseecomd)"
+echo "pid qseecom-service=$(pidof vendor.qti.hardware.qseecom@1.0-service 2>/dev/null)"
+echo "pid qseecomd=$(pidof qseecomd 2>/dev/null)"
 
 # 给 TEE 一点时间把 listener 注册上，再拉 keymaster
-sleep 3
+sleep 2
 echo "--- exec keymaster@4.1-service-qti ---"
 exec /vendor/bin/hw/android.hardware.keymaster@4.1-service-qti

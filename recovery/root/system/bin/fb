@@ -1,0 +1,6 @@
+#!/system/bin/sh
+# 一键切换 FastbootD（OWW261 已实测有效）
+setprop sys.usb.config none
+sleep 1
+setprop sys.usb.configfs 1
+setprop sys.usb.config fastboot

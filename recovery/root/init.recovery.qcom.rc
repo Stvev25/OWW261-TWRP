@@ -84,29 +84,32 @@ service vendor.qseecomd /system/bin/sh /system/bin/start-hal.sh /tmp/qseecomd.lo
     class core
     user root
     group root drmrpc
-    disabled
+    seclabel u:r:recovery:s0
 
 service qseecom-service /system/bin/sh /system/bin/start-hal.sh /tmp/qseecom-service.log /vendor/bin/hw/vendor.qti.hardware.qseecom@1.0-service
-    class hal
-    user system
-    group system drmrpc
-    disabled
+    class core
+    interface vendor.qti.hardware.qseecom@1.0::IQSEECom default
+    user root
+    group root drmrpc
+    seclabel u:r:recovery:s0
 
 # 关键：跑 start-keymaster.sh 而不是直接跑 HAL —— 脚本会等 /dev/qseecom 与
 # qseecom-service 就绪再 exec，避免 TEE 还没起来 keymaster 就初始化失败。
 # 用 oneshot：万一崩了不要让 init 一直重拉（那正是上一版闪屏的来源）。
 service vendor.keymaster-4-1 /system/bin/sh /system/bin/start-keymaster.sh
-    class early_hal
+    class core
+    interface android.hardware.keymaster@4.1::IKeymasterDevice default
     user root
     group root drmrpc
     oneshot
-    disabled
+    seclabel u:r:recovery:s0
 
 service gatekeeper-1-0 /system/bin/sh /system/bin/start-hal.sh /tmp/gatekeeper.log /vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti
-    class early_hal
-    user system
-    group system drmrpc
-    disabled
+    class core
+    interface android.hardware.gatekeeper@1.0::IGatekeeper default
+    user root
+    group root drmrpc
+    seclabel u:r:recovery:s0
 
 # keystore / keystore_auth 由 TWRP 自己按需 ctl.start（crypto/fscrypt/Decrypt.cpp），
 # 所以这里必须 disabled。数据目录给 /tmp/misc/keystore，因为 /data 还没解密。
@@ -133,6 +136,7 @@ on boot
     chmod 0755 /system/bin/rebootsystem.sh
     chmod 0755 /vendor/bin/qseecomd
     chmod 0755 /vendor/bin/hw/android.hardware.keymaster@4.1-service-qti
+    chmod 0755 /system/bin/fb
     chmod 0755 /vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti
     chmod 0755 /vendor/bin/hw/vendor.qti.hardware.qseecom@1.0-service
 

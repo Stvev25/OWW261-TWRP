@@ -49,6 +49,32 @@ fi
 # 不在 log-saver 里强推 sys.usb.config：setprop 成相同值不会触发属性事件，
 # 而在切换过程中强推又会把 fastboot/adb 顶掉。只记录状态用于诊断。
 
+# 兜底拉起 crypto HAL（幂等：已在跑则不重复启动）
+ensure_crypto_hals() {
+    [ -e /dev/qseecom ] || return 0
+    chown system drmrpc /dev/qseecom 2>/dev/null
+    chmod 0660 /dev/qseecom 2>/dev/null
+    chown system system /dev/ion 2>/dev/null
+    chmod 0660 /dev/ion 2>/dev/null
+    chmod 0755 /vendor/bin/qseecomd /vendor/bin/hw/* 2>/dev/null
+    if ! pidof qseecomd >/dev/null 2>&1 && [ -x /vendor/bin/qseecomd ]; then
+        /system/bin/sh /system/bin/start-hal.sh /tmp/qseecomd.log /vendor/bin/qseecomd &
+        sleep 1
+    fi
+    if ! pidof vendor.qti.hardware.qseecom@1.0-service >/dev/null 2>&1 && [ -x /vendor/bin/hw/vendor.qti.hardware.qseecom@1.0-service ]; then
+        /system/bin/sh /system/bin/start-hal.sh /tmp/qseecom-service.log /vendor/bin/hw/vendor.qti.hardware.qseecom@1.0-service &
+        sleep 1
+    fi
+    if ! pidof android.hardware.keymaster@4.1-service-qti >/dev/null 2>&1 && [ -x /vendor/bin/hw/android.hardware.keymaster@4.1-service-qti ]; then
+        /system/bin/sh /system/bin/start-keymaster.sh &
+    fi
+    if ! pidof android.hardware.gatekeeper@1.0-service-qti >/dev/null 2>&1 && [ -x /vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti ]; then
+        /system/bin/sh /system/bin/start-hal.sh /tmp/gatekeeper.log /vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti &
+    fi
+}
+
+ensure_crypto_hals
+
 # 环境快照：解密实验每一轮都要看的几项（崩溃循环时这些就是全部线索）
 diag() {
     OUT_F="$OUT/twrp-diag.txt"
