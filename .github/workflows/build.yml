@@ -58,6 +58,26 @@ jobs:
           repo sync -j"$(nproc)" -c --no-clone-bundle --no-tags --force-sync
           df -h /
 
+      - name: Apply device patches (keymaster 4.1 + hw-wrapped-key + wait)
+        run: |
+          cd "$GITHUB_WORKSPACE/twrp"
+          shopt -s nullglob
+          patches=("$GITHUB_WORKSPACE"/patches/*.patch)
+          if [ ${#patches[@]} -eq 0 ]; then echo "!! patches/ 是空的"; exit 1; fi
+          for p in "${patches[@]}"; do
+            echo "=== applying $(basename "$p") ==="
+            patch -p1 --forward --batch -i "$p" || { echo "!! 补丁打不上: $p"; exit 1; }
+          done
+          echo "=== 验证补丁落点 ==="
+          grep -n "got @4.1::IKeymasterDevice/default directly" bootable/recovery/crypto/fscrypt/Keymaster.cpp
+          grep -n "getKeymaster41WithRetry" bootable/recovery/crypto/fscrypt/Keymaster.cpp
+          grep -n "retrieveKeyHwWrapped" bootable/recovery/crypto/fscrypt/KeyStorage.cpp bootable/recovery/crypto/fscrypt/KeyUtil.cpp
+          echo "=== 为 watch_mdpi 主题补充 fastboot 页面（消除 Unable to locate page (fastboot)） ==="
+          WATCH_XML="bootable/recovery/gui/theme/watch_mdpi/watch.xml"
+          if [ -f "$WATCH_XML" ] && ! grep -q 'name="fastboot"' "$WATCH_XML"; then
+            python3 -c 'from pathlib import Path; p=Path("bootable/recovery/gui/theme/watch_mdpi/watch.xml"); s=p.read_text("utf-8"); pg="\t\t<page name=\"fastboot\">\n\t\t\t<template name=\"page\"/>\n\t\t\t<text style=\"text_l\"><placement x=\"%center_x%\" y=\"%row2_header_y%\" placement=\"5\"/><text>FastbootD Mode</text></text>\n\t\t\t<text style=\"text_m\"><placement x=\"%center_x%\" y=\"%row4_header_y%\" placement=\"5\"/><text>fastbootd active</text></text>\n\t\t\t<button style=\"main_button_half_height\"><placement x=\"%center_x%\" y=\"%row10_header_y%\" placement=\"5\"/><text>{@rb_system_btn=System}</text><action function=\"reboot\">system</action></button>\n\t\t\t<button style=\"main_button_half_height\"><placement x=\"%center_x%\" y=\"%row13_header_y%\" placement=\"5\"/><text>{@rb_recovery_btn=Recovery}</text><action function=\"reboot\">recovery</action></button>\n\t\t</page>\n\t</pages>"; assert "</pages>" in s; p.write_text(s.replace("\t</pages>", pg, 1) if "\t</pages>" in s else s.replace("</pages>", pg, 1), "utf-8"); print("Injected fastboot page into watch.xml")'
+          fi
+
       - name: Diagnose TWRP sources
         run: |
           cd "$GITHUB_WORKSPACE/twrp"

@@ -68,6 +68,7 @@ diag() {
         echo "--- nodes ---"; ls -l /dev/qseecom /dev/ion /dev/binder /dev/hwbinder /dev/vndbinder 2>&1
         echo "--- misc/keystore ---"; ls -l /tmp/misc /tmp/misc/keystore 2>&1
         echo "--- vintf ---"; ls -l /vendor/etc/vintf/manifest.xml /system/etc/vintf/manifest.xml 2>&1
+        echo "--- recovery.fstab ---"; cat /system/etc/recovery.fstab 2>&1
         echo "--- ramdisk libs ---"; ls -l /system/lib/*keymaster* /system/lib/*gatekeeper* /vendor/lib/*keymaster* 2>&1
         echo "--- 崩溃计数 (Starting TWRP 行数，>1 就是在重启循环) ---"
         grep -c "Starting TWRP" /tmp/recovery.log 2>/dev/null
