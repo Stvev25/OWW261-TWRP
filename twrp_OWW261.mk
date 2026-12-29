@@ -1,5 +1,5 @@
 #
-# TWRP product config - OPPO Watch (OWW261)
+# TWRP product config - OPPO Watch X3 (OWW261)
 #
 
 # 基础 AOSP product（必须有；vendor/twrp/config/common.mk 不继承任何 base）

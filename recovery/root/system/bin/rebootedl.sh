@@ -1,6 +1,6 @@
-﻿#!/system/bin/sh
+#!/system/bin/sh
 #
-# OWW261 进入 EDL（9008）的兜底脚本。
+# OWW251 进入 EDL（9008）的兜底脚本。
 # TWRP 的 Reboot -> EDL 会优先执行 /system/bin/rebootedl.sh（如果存在），
 # 所以这里直接走内核 restart reason：
 #   sys.powerctl=reboot,edl  ->  init 调 __reboot(RB_AUTOBOOT, "edl")

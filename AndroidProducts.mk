@@ -1,5 +1,5 @@
 #
-# OPPO Watch (OWW261) TWRP 设备树
+# OPPO Watch X2 (OWW261) TWRP 设备树
 #
 
 PRODUCT_MAKEFILES := \

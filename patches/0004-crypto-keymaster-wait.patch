@@ -29,7 +29,7 @@ diff --git a/bootable/recovery/crypto/fscrypt/Keymaster.cpp b/bootable/recovery/
  
  /* static */ bool Keymaster::hmacKeyGenerated = false;
  
-+// [TWRP-OWW261] 取 keymaster 4.1 实例，带重试。
++// [TWRP-OWW251] 取 keymaster 4.1 实例，带重试。
 +//
 +// TWRP 在 Setup_Data_Partition 阶段就会碰 FBE（比 init 的 `on boot` 里那些
 +// `start vendor.qseecomd / start vendor.keymaster-4-1` 更早），此时服务可能还没注册到

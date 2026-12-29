@@ -32,7 +32,7 @@ diff --git a/bootable/recovery/crypto/fscrypt/FsCrypt.cpp b/bootable/recovery/cr
      return KeyGeneration{FSCRYPT_MAX_KEY_SIZE, true, options.use_hw_wrapped_key};
  }
  
-+// [TWRP-OWW261] 判断密钥目录是否属于"硬件包裹密钥"（wrappedkey_v0 + QTI 硬件密钥）。
++// [TWRP-OWW251] 判断密钥目录是否属于"硬件包裹密钥"（wrappedkey_v0 + QTI 硬件密钥）。
 +// 普通 GCM 包的 encrypted_key = 12 nonce + 64 字节 key + 16 字节 tag = 92 字节；
 +// 本机是 252 字节，说明存的不是 GCM 密文而是包裹后的 blob。
 +static bool is_hw_wrapped_key_dir(const std::string& dir) {
@@ -54,7 +54,7 @@ diff --git a/bootable/recovery/crypto/fscrypt/FsCrypt.cpp b/bootable/recovery/cr
 -        options->use_hw_wrapped_key =
 -            GetEntryForMountPoint(&fstab_default, DATA_MNT_POINT)->fs_mgr_flags.wrapped_key;
 -    }
-+    // [TWRP-OWW261] 原版只在 version == 1 时才读 fstab 的 wrappedkey 标志。本机原厂 fstab
++    // [TWRP-OWW251] 原版只在 version == 1 时才读 fstab 的 wrappedkey 标志。本机原厂 fstab
 +    // 写的是 fileencryption=...:v2+emmc_optimized+wrappedkey_v0，version 恒为 2，于是
 +    // use_hw_wrapped_key 永远是 false —— DE key 被当成普通 GCM 包去解，keymaster 直接
 +    // 回 -1000/-33。这里改成：fstab 带 wrappedkey 标志，或者密钥目录里的 encrypted_key
@@ -73,7 +73,7 @@ diff --git a/bootable/recovery/crypto/fscrypt/FsCrypt.cpp b/bootable/recovery/cr
          if (!exportWrappedStorageKey(key, &ephemeral_wrapped_key)) {
 -            LOG(ERROR) << "Failed to get ephemeral wrapped key";
 -            return false;
-+            // [TWRP-OWW261] exportKey 被 TA 拒时的兜底：直接把密钥目录里存的
++            // [TWRP-OWW251] exportKey 被 TA 拒时的兜底：直接把密钥目录里存的
 +            // encrypted_key 原样当包裹 blob 交给内核（FLAG_WRAPPED），完全不碰 keymaster。
 +            LOG(ERROR) << "Failed to get ephemeral wrapped key, fallback to raw stored blob";
 +            std::string raw;
@@ -123,7 +123,7 @@ diff --git a/bootable/recovery/crypto/fscrypt/KeyStorage.h b/bootable/recovery/c
  bool retrieveKey(const std::string& dir, const KeyAuthentication& auth, KeyBuffer* key,
                   bool keepOld);
  
-+// [TWRP-OWW261] 读取硬件包裹密钥（wrappedkey_v0）形态的密钥目录。
++// [TWRP-OWW251] 读取硬件包裹密钥（wrappedkey_v0）形态的密钥目录。
 +//
 +// 这类机器的 keymaster_key_blob 里是 storage / FACE_ICE 类型的密钥（QTI 的 CBOR 封包），
 +// TA 只允许对它 exportKey，不允许 begin(DECRYPT) 做 GCM 解密；而 encrypted_key 里存的
@@ -143,7 +143,7 @@ diff --git a/bootable/recovery/crypto/fscrypt/KeyUtil.cpp b/bootable/recovery/cr
      if (pathExists(key_path)) {
          LOG(INFO) << "Key exists, using: " << key_path;
 -        if (!retrieveKey(key_path, key_authentication, key, keepOld)) return false;
-+        // [TWRP-OWW261] 硬件包裹密钥：不能走 encrypted_key 的 GCM 解密（TA 会回 -1000），
++        // [TWRP-OWW251] 硬件包裹密钥：不能走 encrypted_key 的 GCM 解密（TA 会回 -1000），
 +        // 直接把 keymaster_key_blob 当密钥用，后面 exportWrappedStorageKey() 会 exportKey。
 +        if (gen.use_hw_wrapped_key) {
 +            LOG(INFO) << "hw-wrapped: retrieve via keymaster blob (skip GCM decrypt)";

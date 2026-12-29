@@ -1,0 +1,235 @@
+# 0006-crypto-diagnose-errno.patch
+#
+# 目标：把「install key fail」这条断点一次打透，只加日志、不改任何原有逻辑（纯加法，0 删除）。
+#
+# 背景（真机实测，2026-12-28）：
+#   * 挂上真实 vendor（/vendor/lib 16 → 585）后 qseecomd / gatekeeper / keymaster@4.1 全部
+#     running，setprop ctl.restart recovery 重跑解密，日志仍是
+#         DBG fscrypt_init: start
+#         DBG fscrypt_init: key ok
+#         DBG fscrypt_init: install key fail   ×3 → E:Unable to decrypt FBE device
+#     —— 说明 vendor 挂载时机不是瓶颈，失败点在 install_storage_key() 内部：
+#       exportWrappedStorageKey() → keymaster exportKey() 或 内核 ioctl(FS_IOC_ADD_ENCRYPTION_KEY)。
+#   * 两者的错误码都被 LOG() 吞掉了（recovery 没有 logd，stderr 又没人接），
+#     所以之前所有结论都只能靠猜。本补丁把它们全部改用 fprintf(stderr)，一定落进 recovery.log。
+#
+# 打印点（全部是新增行）：
+#   1) Keymaster::Keymaster()   —— @4.1 实例是否拿到、devices 数量、mDevice 是否为空。
+#   2) Keymaster::exportKey()   —— 入参长度/头 4 字节、hidlCb 的 km_rc 与输出长度、
+#                                 hwBinder 侧失败描述、最终 km_rc。KEY_REQUIRES_UPGRADE 是 -62、
+#                                 INVALID_KEY_BLOB 是 -33、SECURE_HW_COMMUNICATION_FAILED 是 -49。
+#   3) exportWrappedStorageKey()—— keymaster 是否可用、第一次/升级后 exportKey 的 rc 与长度。
+#   4) installKey()             —— version / wrapped / key 长度，能直接看出喂给内核的是哪种 key。
+#   5) installFsKeyringKey()    —— ioctl(FS_IOC_ADD_ENCRYPTION_KEY) 的 errno + strerror，
+#                                 raw_size / flags(0x1 = FSCRYPT_ADD_KEY_FLAG_WRAPPED) / spec_type。
+#   6) installProvisioningKey() / fscryptKeyring() —— add_key / keyctl_search 的 errno。
+#   7) install_storage_key()    —— 走的是 exportKey 成功分支还是 0003 的兜底分支、最终长度。
+#
+# 说明：本补丁刻意保留 0003 的「exportKey 失败就把 encrypted_key 原样喂内核」兜底，
+#       这样一次开机就能同时拿到两组事实：exportKey 为什么失败（km_rc）+ 兜底为什么失败（errno）。
+#
+diff --git a/bootable/recovery/crypto/fscrypt/FsCrypt.cpp b/bootable/recovery/crypto/fscrypt/FsCrypt.cpp
+index 902592a..4171b2f 100755
+--- a/bootable/recovery/crypto/fscrypt/FsCrypt.cpp
++++ b/bootable/recovery/crypto/fscrypt/FsCrypt.cpp
+@@ -31,6 +31,7 @@
+ 
+ #include <dirent.h>
+ #include <errno.h>
++#include <stdio.h>
+ #include <fcntl.h>
+ #include <limits.h>
+ #include <selinux/android.h>
+@@ -282,6 +283,8 @@ static bool get_data_file_encryption_options(EncryptionOptions* options) {
+ static bool install_storage_key(const std::string& mountpoint, const EncryptionOptions& options,
+                                 const KeyBuffer& key, EncryptionPolicy* policy) {
+     KeyBuffer ephemeral_wrapped_key;
++    fprintf(stderr, "[OWW251] install_storage_key: wrapped=%d in_len=%zu\n",
++            options.use_hw_wrapped_key ? 1 : 0, (size_t)key.size());
+     if (options.use_hw_wrapped_key) {
+         if (!exportWrappedStorageKey(key, &ephemeral_wrapped_key)) {
+             // [TWRP-OWW251] exportKey 被 TA 拒时的兜底：直接把密钥目录里存的
+@@ -294,12 +297,19 @@ static bool install_storage_key(const std::string& mountpoint, const EncryptionO
+                 return false;
+             }
+             LOG(INFO) << "hw-wrapped fallback: installing stored blob, " << raw.size() << " bytes";
++            fprintf(stderr, "[OWW251] fallback: using stored encrypted_key, %zu bytes\n",
++                    (size_t)raw.size());
+             ephemeral_wrapped_key.assign(raw.begin(), raw.end());
+         } else {
+             LOG(INFO) << "hw-wrapped: exported wrapped key, " << ephemeral_wrapped_key.size()
+                       << " bytes";
++            fprintf(stderr, "[OWW251] exportWrappedStorageKey OK, wrapped=%zu bytes\n",
++                    (size_t)ephemeral_wrapped_key.size());
+         }
+     }
++    fprintf(stderr, "[OWW251] install_storage_key: calling installKey with %zu bytes, wrapped=%d\n",
++            (size_t)(options.use_hw_wrapped_key ? ephemeral_wrapped_key.size() : key.size()),
++            options.use_hw_wrapped_key ? 1 : 0);
+     return installKey(mountpoint, options, options.use_hw_wrapped_key ? ephemeral_wrapped_key : key,
+                       policy);
+ }
+diff --git a/bootable/recovery/crypto/fscrypt/KeyStorage.cpp b/bootable/recovery/crypto/fscrypt/KeyStorage.cpp
+index aca8a1f..ccad2d8 100755
+--- a/bootable/recovery/crypto/fscrypt/KeyStorage.cpp
++++ b/bootable/recovery/crypto/fscrypt/KeyStorage.cpp
+@@ -153,10 +153,14 @@ bool generateWrappedStorageKey(KeyBuffer* key) {
+ 
+ bool exportWrappedStorageKey(const KeyBuffer& kmKey, KeyBuffer* key) {
+     Keymaster keymaster;
++    fprintf(stderr, "[OWW251] exportWrappedStorageKey: km_ready=%d in_len=%zu\n",
++            keymaster ? 1 : 0, (size_t)kmKey.size());
+     if (!keymaster) return false;
+     std::string key_temp;
+ 
+     auto ret = keymaster.exportKey(kmKey, &key_temp);
++    fprintf(stderr, "[OWW251] exportWrappedStorageKey: first exportKey rc=%d out_len=%zu\n",
++            (int)ret, (size_t)key_temp.size());
+     if (ret != km::ErrorCode::OK) {
+         if (ret == km::ErrorCode::KEY_REQUIRES_UPGRADE) {
+            std::string kmKeyStr(reinterpret_cast<const char*>(kmKey.data()), kmKey.size());
+@@ -165,12 +169,15 @@ bool exportWrappedStorageKey(const KeyBuffer& kmKey, KeyBuffer* key) {
+            KeyBuffer upgradedKey = KeyBuffer(Keystr.size());
+            memcpy(reinterpret_cast<void*>(upgradedKey.data()), Keystr.c_str(), upgradedKey.size());
+            ret = keymaster.exportKey(upgradedKey, &key_temp);
++           fprintf(stderr, "[OWW251] exportWrappedStorageKey: upgraded exportKey rc=%d out_len=%zu\n",
++                   (int)ret, (size_t)key_temp.size());
+            if (ret != km::ErrorCode::OK) return false;
+         } else {
+            return false;
+         }
+     }    *key = KeyBuffer(key_temp.size());
+     memcpy(reinterpret_cast<void*>(key->data()), key_temp.c_str(), key->size());
++    fprintf(stderr, "[OWW251] exportWrappedStorageKey: OK out_len=%zu\n", (size_t)key->size());
+     return true;
+ }
+ 
+diff --git a/bootable/recovery/crypto/fscrypt/KeyUtil.cpp b/bootable/recovery/crypto/fscrypt/KeyUtil.cpp
+index d97d115..66ce925 100755
+--- a/bootable/recovery/crypto/fscrypt/KeyUtil.cpp
++++ b/bootable/recovery/crypto/fscrypt/KeyUtil.cpp
+@@ -21,6 +21,9 @@
+ #include <string>
+ 
+ #include <fcntl.h>
++#include <errno.h>
++#include <stdio.h>
++#include <string.h>
+ #include <linux/fscrypt.h>
+ #include <openssl/sha.h>
+ #include <sys/ioctl.h>
+@@ -150,6 +153,9 @@ static std::string buildLegacyKeyName(const std::string& prefix, const std::stri
+ static bool fscryptKeyring(key_serial_t* device_keyring) {
+     *device_keyring = keyctl_search(KEY_SPEC_SESSION_KEYRING, "keyring", "fscrypt", 0);
+     if (*device_keyring == -1) {
++        int e = errno;
++        fprintf(stderr, "[OWW251] fscryptKeyring: keyctl_search FAIL errno=%d (%s)\n",
++                e, strerror(e));
+         PLOG(ERROR) << "Unable to find device keyring";
+         return false;
+     }
+@@ -197,10 +203,14 @@ static bool installProvisioningKey(const KeyBuffer& key, const std::string& ref,
+     key_serial_t key_id = add_key("fscrypt-provisioning", ref.c_str(), (void*)&provisioning_key,
+                                   buf.size(), device_keyring);
+     if (key_id == -1) {
++        int e = errno;
++        fprintf(stderr, "[OWW251] provisioning add_key FAIL: errno=%d (%s) len=%zu ref=%s\n",
++                e, strerror(e), (size_t)buf.size(), ref.c_str());
+         PLOG(ERROR) << "Failed to insert fscrypt-provisioning key for " << ref
+                     << " into session keyring";
+         return false;
+     }
++    fprintf(stderr, "[OWW251] provisioning add_key OK: len=%zu\n", (size_t)buf.size());
+     LOG(INFO) << "Added fscrypt-provisioning key for " << ref << " to session keyring";
+     return true;
+ }
+@@ -253,9 +263,16 @@ static bool installFsKeyringKey(const std::string& mountpoint, const EncryptionO
+     }
+ 
+     if (ioctl(fd, FS_IOC_ADD_ENCRYPTION_KEY, arg) != 0) {
++        int e = errno;
++        fprintf(stderr, "[OWW251] add_key ioctl FAIL: errno=%d (%s) raw_size=%u flags=0x%x "
++                        "spec_type=%u mount=%s\n",
++                e, strerror(e), (unsigned)arg->raw_size, (unsigned)arg->flags,
++                (unsigned)arg->key_spec.type, mountpoint.c_str());
+         PLOG(ERROR) << "Failed to install fscrypt key to " << mountpoint;
+         return false;
+     }
++    fprintf(stderr, "[OWW251] add_key ioctl OK: raw_size=%u flags=0x%x spec_type=%u\n",
++            (unsigned)arg->raw_size, (unsigned)arg->flags, (unsigned)arg->key_spec.type);
+ 
+     return true;
+ }
+@@ -263,6 +280,9 @@ static bool installFsKeyringKey(const std::string& mountpoint, const EncryptionO
+ bool installKey(const std::string& mountpoint, const EncryptionOptions& options,
+                 const KeyBuffer& key, EncryptionPolicy* policy) {
+     policy->options = options;
++    fprintf(stderr, "[OWW251] installKey: mount=%s ver=%d wrapped=%d key_len=%zu\n",
++            mountpoint.c_str(), options.version, options.use_hw_wrapped_key ? 1 : 0,
++            (size_t)key.size());
+     // Put the fscrypt_add_key_arg in an automatically-zeroing buffer, since we
+     // have to copy the raw key into it.
+     KeyBuffer arg_buf(sizeof(struct fscrypt_add_key_arg) + key.size(), 0);
+diff --git a/bootable/recovery/crypto/fscrypt/Keymaster.cpp b/bootable/recovery/crypto/fscrypt/Keymaster.cpp
+index 8d75371..dadf41d 100755
+--- a/bootable/recovery/crypto/fscrypt/Keymaster.cpp
++++ b/bootable/recovery/crypto/fscrypt/Keymaster.cpp
+@@ -21,6 +21,7 @@
+ #include <android-base/logging.h>
+ 
+ #include <unistd.h>
++#include <stdio.h>
+ #include <keymasterV4_1/authorization_set.h>
+ #include <keymasterV4_1/keymaster_utils.h>
+ 
+@@ -152,6 +153,8 @@ Keymaster::Keymaster() {
+         KmDevice::performHmacKeyAgreement(devices);
+         hmacKeyGenerated = true;
+     }
++    fprintf(stderr, "[OWW251] km ctor: dev41=%p devices=%zu\n",
++            (void*)dev41.get(), (size_t)devices.size());
+     for (auto& dev : devices) {
+         // Do not use StrongBox for device encryption / credential encryption.  If a security chip
+         // is present it will have Weaver, which already strengthens CE.  We get no additional
+@@ -161,6 +164,7 @@ Keymaster::Keymaster() {
+             break;
+         }
+     }
++    fprintf(stderr, "[OWW251] km ctor: mDevice=%s\n", mDevice ? "set" : "NULL");
+     if (!mDevice) return;
+     auto& version = mDevice->halVersion();
+     LOG(INFO) << "Using " << version.keymasterName << " from " << version.authorName
+@@ -192,8 +196,16 @@ bool Keymaster::generateKey(const km::AuthorizationSet& inParams, std::string* k
+ km::ErrorCode Keymaster::exportKey(const KeyBuffer& kmKey, std::string* key) {
+     auto kmKeyBlob = km::support::blob2hidlVec(std::string(kmKey.data(), kmKey.size()));
+     km::ErrorCode km_error;
++    fprintf(stderr, "[OWW251] km exportKey: dev=%s in_len=%zu blob_hdr=%02x%02x%02x%02x\n",
++            mDevice ? "set" : "NULL", (size_t)kmKey.size(),
++            kmKey.size() > 0 ? (unsigned char)kmKey[0] : 0,
++            kmKey.size() > 1 ? (unsigned char)kmKey[1] : 0,
++            kmKey.size() > 2 ? (unsigned char)kmKey[2] : 0,
++            kmKey.size() > 3 ? (unsigned char)kmKey[3] : 0);
+     auto hidlCb = [&](km::ErrorCode ret, const hidl_vec<uint8_t>& exportedKeyBlob) {
+         km_error = ret;
++        fprintf(stderr, "[OWW251] km exportKey cb: km_rc=%d out_len=%zu\n",
++                (int)ret, (size_t)exportedKeyBlob.size());
+         if (km_error != km::ErrorCode::OK) return;
+         if (key)
+             key->assign(reinterpret_cast<const char*>(&exportedKeyBlob[0]), exportedKeyBlob.size());
+@@ -201,12 +213,16 @@ km::ErrorCode Keymaster::exportKey(const KeyBuffer& kmKey, std::string* key) {
+     auto error = mDevice->exportKey(km::KeyFormat::RAW, kmKeyBlob, {}, {}, hidlCb);
+     if (!error.isOk()) {
+         LOG(ERROR) << "export_key failed: " << error.description();
++        fprintf(stderr, "[OWW251] km exportKey hidl fail: %s\n", error.description().c_str());
+         return km::ErrorCode::UNKNOWN_ERROR;
+     }
+     if (km_error != km::ErrorCode::OK) {
+         LOG(ERROR) << "export_key failed, code " << int32_t(km_error);
++        fprintf(stderr, "[OWW251] km exportKey: km_rc=%d\n", int32_t(km_error));
+         return km_error;
+     }
++    fprintf(stderr, "[OWW251] km exportKey: OK out_len=%zu\n",
++            key ? (size_t)key->size() : (size_t)0);
+     return km::ErrorCode::OK;
+ }
+ 

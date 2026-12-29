@@ -9,7 +9,7 @@
 #     （hardware/interfaces/keymaster/4.1/support）里写死了
 #         using WrappedIKeymasterDevice = V4_0::IKeymasterDevice;
 #     所以 enumerateAvailableDevices() 只会按 **@4.0 描述符** 去问。
-#     OWW261 的 vendor manifest 里只有 android.hardware.keymaster@4.1::IKeymasterDevice/default，
+#     OWW251 的 vendor manifest 里只有 android.hardware.keymaster@4.1::IKeymasterDevice/default，
 #     于是永远枚举不到，日志每秒刷
 #       "android.hardware.keymaster@4.0::IKeymasterDevice/default is not registered,
 #        trying to start it as a lazy HAL"。
@@ -49,7 +49,7 @@ diff --git a/bootable/recovery/crypto/fscrypt/Keymaster.cpp b/bootable/recovery/
 -    auto devices = KmDevice::enumerateAvailableDevices();
 +    KmDevice::KeymasterSet devices;
 +
-+    // ---- OWW261 / OPPO Watch X2 专用（分支 crypto-4.1）----------------------
++    // ---- OWW251 / OPPO Watch X2 专用（分支 crypto-4.1）----------------------
 +    // 1) 先直接用 @4.1 描述符找 default。本机 vendor 只注册
 +    //    android.hardware.keymaster@4.1::IKeymasterDevice/default，而 4.1 support
 +    //    库里的枚举写死了 @4.0 描述符（Keymaster4.h:

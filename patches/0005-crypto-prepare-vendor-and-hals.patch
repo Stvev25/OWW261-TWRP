@@ -1,0 +1,125 @@
+# 0005-crypto-prepare-vendor-and-hals.patch
+#
+# 目标：修「install key fail」的第二层真因 —— 解密进行时 /vendor 还是瘦身版。
+#
+# 真机实测（v5.1，run 52197569105，镜像 md5 881ed9157e4457cc0d9aed403d852a28）：
+#   * binder 已经修好：servicemanager / vndservicemanager / hwservicemanager 全 running，
+#     vendor.keymaster-4-1 也是 running。
+#   * 但 mount 里只有 /vendor/firmware_mnt，`ls /vendor/lib | wc -l` = 16（瘦身 vendor）。
+#   * dmesg：qseecom-service / gatekeeper 每 5 秒 `exited with status 1`，
+#     `ctl.interface_start keymaster` 被反复请求。
+#   * 手动 `mount -t ext4 -o ro /dev/block/mapper/vendor /vendor` 后 libs 立刻变 585。
+#   * recovery.log 停在 `DBG fscrypt_init: key ok`，既没有 install key fail 也没有 install ok
+#     —— printf 走 stdout 是块缓冲，没 flush，后半段日志根本没落盘。
+#
+# 原因：init 的 on fs 阶段 /dev/block/dm-1 还没被 TWRP 从 super 元数据里建出来，
+#       v5.1 里那两条 `mount ext4 .../vendor` 必然失败；之后没有任何重试点。
+#
+# 本补丁（只在 crypto/fscrypt/FsCrypt.cpp 里做加法，不改任何已有逻辑）：
+#   1. fscrypt_initialize_systemwide_keys() 一开始就 setvbuf(_IOLBF) + fflush，
+#      让 0002 那些 printf 真正落到 recovery.log。
+#   2. 新增 ow251_prepare_crypto_hal()：等 dm-1/by-name/vendor 出现 -> 挂真实 vendor
+#      （只读、最多 25×200ms 重试、按 /vendor/lib 条目数 >= 64 判定成功）->
+#      按 qseecomd -> qseecom-service -> keymaster@4.1 -> gatekeeper@1.0 的顺序拉起。
+#   3. 全部失败只打印 `[OWW251] ...` 不中断，原解密流程一行未改。
+--- a/bootable/recovery/crypto/fscrypt/FsCrypt.cpp
++++ b/bootable/recovery/crypto/fscrypt/FsCrypt.cpp
+@@ -483,9 +483,98 @@
+     return true;
+ }
+ 
++// [OWW251-v6] /data 解密前的 vendor 与 crypto HAL 前置准备。
++//
++// 背景（真机实测）：init 的 on fs 阶段，/dev/block/dm-1 还没被 TWRP 从 super
++// 元数据里建出来，那时执行 "mount ext4 /dev/block/mapper/vendor /vendor ro"
++// 必然失败，于是 /vendor 一直是 ramdisk 里的瘦身版（/vendor/lib 只有 16 个库）。
++// 结果 qseecomd / qseecom-service / gatekeeper 每 5 秒 exit 1 循环，
++// keymaster 够不到 TEE，exportKey 失败，最终 install key fail、/data 解不开。
++// v5.1 能用的只有 binder（servicemanager/vndservicemanager/hwservicemanager 全 running）。
++//
++// 这里在真正解密之前补救一次：等 dm-1 出现 -> 挂真实 vendor -> 按顺序拉起 HAL。
++// 只读不写，失败只打印不中断，不改变原有解密流程。
++static int ow251_count_vendor_libs() {
++    DIR* d = opendir("/vendor/lib");
++    if (d == nullptr) return 0;
++    int n = 0;
++    struct dirent* e;
++    while ((e = readdir(d)) != nullptr) {
++        if (e->d_name[0] != '.') n++;
++    }
++    closedir(d);
++    return n;
++}
++
++static bool ow251_mount_vendor() {
++    int libs = ow251_count_vendor_libs();
++    printf("[OWW251] vendor libs=%d\n", libs);
++    fflush(stdout);
++    if (libs >= 64) return true;
++
++    mkdir("/vendor", 0755);
++    const char* kSrcs[] = {
++        "/dev/block/mapper/vendor",
++        "/dev/block/by-name/vendor",
++        "/dev/block/bootdevice/by-name/vendor",
++    };
++    for (int i = 0; i < 25; ++i) {
++        for (const char* src : kSrcs) {
++            if (access(src, F_OK) != 0) continue;
++            if (mount(src, "/vendor", "ext4", MS_RDONLY, "") == 0) {
++                libs = ow251_count_vendor_libs();
++                printf("[OWW251] mounted %s -> /vendor, libs=%d\n", src, libs);
++                fflush(stdout);
++                if (libs >= 64) return true;
++            }
++        }
++        usleep(200000);
++    }
++    printf("[OWW251] mount vendor FAILED, libs=%d\n", ow251_count_vendor_libs());
++    fflush(stdout);
++    return false;
++}
++
++static void ow251_start_hal(const char* name) {
++    std::string svc = std::string("init.svc.") + name;
++    if (android::base::GetProperty(svc, "") == "running") {
++        printf("[OWW251] hal %s already running\n", name);
++        fflush(stdout);
++        return;
++    }
++    android::base::SetProperty("ctl.start", name);
++    for (int i = 0; i < 25; ++i) {
++        usleep(200000);
++        if (android::base::GetProperty(svc, "") == "running") {
++            printf("[OWW251] hal %s running after %dms\n", name, (i + 1) * 200);
++            fflush(stdout);
++            return;
++        }
++    }
++    printf("[OWW251] hal %s NOT running (state=%s)\n", name,
++           android::base::GetProperty(svc, "?").c_str());
++    fflush(stdout);
++}
++
++static void ow251_prepare_crypto_hal() {
++    if (!ow251_mount_vendor()) return;
++    // 顺序不能乱：qseecomd -> qseecom-service -> keymaster@4.1 -> gatekeeper@1.0
++    android::base::SetProperty("ctl.stop", "vendor.qseecomd");
++    usleep(300000);
++    ow251_start_hal("vendor.qseecomd");
++    ow251_start_hal("qseecom-service");
++    ow251_start_hal("vendor.keymaster-4-1");
++    ow251_start_hal("gatekeeper-1-0");
++}
++
+ bool fscrypt_initialize_systemwide_keys() {
+     LOG(INFO) << "fscrypt_initialize_systemwide_keys";
+     printf("DBG fscrypt_init: start\n");
++    fflush(stdout);
++    // stdout 在 recovery 下是块缓冲，不 flush 的话后半段日志根本落不进 recovery.log。
++    setvbuf(stdout, nullptr, _IOLBF, 0);
++    ow251_prepare_crypto_hal();
++    fflush(stdout);
+ 
+     EncryptionOptions options;
+     if (!get_data_file_encryption_options(&options)) {

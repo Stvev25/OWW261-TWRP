@@ -1,4 +1,4 @@
-﻿# OPPO Watch (OWW261) - recovery init 扩展
+# OPPO Watch X2 (OWW251) - recovery init 扩展
 # TWRP 的 init.rc 会 import /init.recovery.${ro.hardware}.rc，本机 ro.hardware=qcom。
 #
 # 这里只做两件事：
@@ -33,6 +33,7 @@ on init
     # TWRP 的 "write UDC ${sys.usb.controller}" 全部失败，USB 整条链路起不来。
     # DT 里 USB 控制器是 dwc3@4e00000，configfs 的 UDC 名就是 4e00000.dwc3。
     setprop sys.usb.controller 4e00000.dwc3
+    write /sys/class/udc/4e00000.dwc3/device/../mode peripheral
 
     # git 在 Windows 上经常丢可执行位，这里兜底
     chmod 0755 /system/bin/rebootedl.sh
@@ -60,6 +61,33 @@ on fs
     chmod 0660 /dev/qseecom
     chown system system /dev/ion
     chmod 0660 /dev/ion
+
+# ---------------------------------------------------------------------------
+# 真实 vendor / modem 分区（2026-12-28，v5）
+#
+# 现象：ramdisk 里 /vendor 只有 16 个库，真机 vendor 分区有 585 个。
+# 在这个"瘦身 vendor"下，qseecomd / qseecom-service / keymaster / gatekeeper
+# 全部起不来；把真实 vendor 分区挂上来以后，真机实测 keymaster 会立刻打开
+# /dev/qseecom（fd 5 -> /dev/qseecom、fd 6 -> /dev/ion）并注册到 hwbinder，
+# gatekeeper 也跟着上电——这是 /data 解密链路的最后一环。
+#
+# 顺序：先挂 vendor，再挂 modem(vfat) 到 /vendor/firmware_mnt（TA 固件
+# cmnlib/soter/km41 等都在里面），最后才 start 四个 crypto 服务。
+# 挂载失败不会中断启动，会退回到 ramdisk 自带的瘦身 vendor。
+# ---------------------------------------------------------------------------
+on fs
+    # 注意：本机 vendor 在 super 里是逻辑分区（twrp.fstab 里带 logical 标志），
+    # 早期不一定已经 map 出来，所以这里故意不用 wait —— wait 会一直阻塞 init，
+    # 挂不上就让它自然失败，退回 ramdisk 自带的瘦身 vendor，绝不卡启动。
+    mount ext4 /dev/block/mapper/vendor /vendor ro
+    mount ext4 /dev/block/bootdevice/by-name/vendor /vendor ro
+
+on fs
+    mkdir /vendor/firmware_mnt 0755 root root
+    wait /dev/block/bootdevice/by-name/modem
+    mount vfat /dev/block/bootdevice/by-name/modem /vendor/firmware_mnt ro
+    # 部分 TA loader 走 /firmware/image，补一个软链
+    symlink /vendor/firmware_mnt /firmware
 
 on fs
     # TWRP 一进 Setup_Data_Partition 就会碰 FBE（比 on boot 更早），这时如果
@@ -93,9 +121,8 @@ service qseecom-service /system/bin/sh /system/bin/start-hal.sh /tmp/qseecom-ser
     group root drmrpc
     seclabel u:r:recovery:s0
 
-# 关键：跑 start-keymaster.sh 而不是直接跑 HAL —— 脚本会等 /dev/qseecom 与
-# qseecom-service 就绪再 exec，避免 TEE 还没起来 keymaster 就初始化失败。
-# 用 oneshot：万一崩了不要让 init 一直重拉（那正是上一版闪屏的来源）。
+# 关键：声明 interface 供 hwservicemanager 的 ctl.interface_start 匹配，
+# 并用 oneshot 防止万一崩了无限重拉闪屏。
 service vendor.keymaster-4-1 /system/bin/sh /system/bin/start-keymaster.sh
     class core
     interface android.hardware.keymaster@4.1::IKeymasterDevice default
@@ -134,9 +161,12 @@ on boot
     chmod 0755 /system/bin/start-keymaster.sh
     chmod 0755 /system/bin/fix-bcb.sh
     chmod 0755 /system/bin/rebootsystem.sh
+    chmod 0755 /system/bin/postfastboot.sh
+    chmod 0755 /system/bin/install-twrp.sh
+    chmod 0755 /system/bin/fb
+    chmod 0755 /system/bin/mcuupdater_help
     chmod 0755 /vendor/bin/qseecomd
     chmod 0755 /vendor/bin/hw/android.hardware.keymaster@4.1-service-qti
-    chmod 0755 /system/bin/fb
     chmod 0755 /vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti
     chmod 0755 /vendor/bin/hw/vendor.qti.hardware.qseecom@1.0-service
 

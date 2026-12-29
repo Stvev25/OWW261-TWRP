@@ -1,7 +1,7 @@
 # 0002-crypto-decrypt-flow.patch
 #
 # 来源：OWW231-TWRP-src-patches_20261218.zip（同族手表上已经跑通的解密流程改动），
-# 这里只取对 OWW261 有意义的部分，原样搬过来（去掉了它自带的 keymaster 枚举补丁和
+# 这里只取对 OWW251 有意义的部分，原样搬过来（去掉了它自带的 keymaster 枚举补丁和
 # MTP 默认关闭，原因见下）。
 #
 # 1) crypto/fscrypt/KeyStorage.cpp
