@@ -1,12 +1,24 @@
-# ---- 2026-12-28：对齐已验证的同平台 recovery（sw5100）的 recovery service wrapper ----
-# TWRP 正常会用自己生成的 init.recovery.service.rc 直接 exec /system/bin/recovery；
-# 那一版里 vendor 的 TEE HAL 还没注册，TWRP 的 FBE keymaster 客户端就先去枚举服务了，
-# 于是永远 install key fail。这里改成先跑一个 wrapper：等 hwservicemanager、挂 modem 固件、
-# 读真实 security_patch、按原厂权限起 qseecomd / qseecom-service / keymaster@4.0 /
-# gatekeeper，最后 exec 真正的 recovery。
+# ---- 2026-12-30：把 sw5100 bootstrap 从「recovery 的 wrapper」改成「与 recovery 并行的独立 service」----
 #
-# 注意：如果 TWRP 构建时在同一路径又生成了一份，则以生成的那份为准（等于恢复原生行为，
-# 不会开不了机）；那种情况下 0007 补丁会在解密前用同样的顺序再补一次 4.0。
-service recovery /system/bin/sh /system/bin/sw5100-recovery-launcher.sh
+# 之前（v9）是把 `service recovery` 整个换成 sw5100-recovery-launcher.sh，由它在最后
+# exec /system/bin/recovery。这么做的代价是：launcher 里任何一步卡住（等
+# hwservicemanager.ready、mount modem、lptools map system/vendor、insmod…），PID 1 就永远
+# 到不了 exec，表现就是"进不去 recovery"——屏幕停在 splash 或全黑，adb 也不一定有。
+#
+# 现在 recovery 完全走 TWRP 原生路径（这一处定义和 TWRP 自己生成的一模一样），
+# bootstrap 作为 class core 的 oneshot service 并行跑：它慢、它失败，UI 都能起来。
+# 解密前真正关键的 HAL 顺序，仍然由 patches/0007 在 fscrypt_initialize_systemwide_keys()
+# 里再补一次（等 vendor 挂好、按 1000:1000+drmrpc 起 qseecom-service / keymaster@4.0 /
+# gatekeeper），所以两条路互为兜底。
+service sw5100-bootstrap /system/bin/sh /system/bin/sw5100-bootstrap.sh
+    class core
+    user root
+    seclabel u:r:recovery:s0
+    oneshot
+
+service recovery /system/bin/recovery
     socket recovery stream 422 system system
     seclabel u:r:recovery:s0
+
+on boot
+    start sw5100-bootstrap
