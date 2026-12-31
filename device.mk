@@ -52,7 +52,8 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/prebuilt/system/lib/android.hardware.keymaster@4.0.so:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/android.hardware.keymaster@4.0.so \
     $(LOCAL_PATH)/prebuilt/system/lib/android.hardware.keymaster@4.1.so:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/android.hardware.keymaster@4.1.so \
     $(LOCAL_PATH)/prebuilt/system/lib/android.hardware.gatekeeper@1.0.so:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/android.hardware.gatekeeper@1.0.so \
-    $(LOCAL_PATH)/prebuilt/system/lib/libion.so:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/libion.so
+    $(LOCAL_PATH)/prebuilt/system/lib/libion.so:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/libion.so \
+    $(LOCAL_PATH)/prebuilt/system/lib/libresetprop.so:$(TARGET_COPY_OUT_RECOVERY)/root/system/lib/libresetprop.so
 
 # ---- 2026-12-28：对齐一台已验证「能解密 / 能跑 fastbootd」的同平台 recovery（sw5100）----
 # 它比我们多打包了 5 个 QTI 库 + gatekeeper impl + keymaster@4.0 的 HAL 二进制；

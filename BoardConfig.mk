@@ -115,7 +115,9 @@ BOARD_AVB_RECOVERY_KEY_PATH := external/avb/test/data/testkey_rsa4096.pem
 BOARD_AVB_RECOVERY_ALGORITHM := SHA256_RSA4096
 BOARD_AVB_RECOVERY_ROLLBACK_INDEX := 1
 BOARD_AVB_RECOVERY_ROLLBACK_INDEX_LOCATION := 0
-PLATFORM_SECURITY_PATCH := 2099-12-31
+# 与 OWW221 对齐：不再用 2099-12-31 占位（会让 Keymaster 版本绑定方向错）。
+# 运行时仍由 bootstrap 用设备真实 build.prop 覆盖。
+PLATFORM_SECURITY_PATCH := 2024-03-05
 
 # ---------------------------------------------------------------------------
 # TWRP 基本配置

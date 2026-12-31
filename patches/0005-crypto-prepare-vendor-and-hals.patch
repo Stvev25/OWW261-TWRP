@@ -24,7 +24,7 @@
 #   3. 全部失败只打印 `[OWW251] ...` 不中断，原解密流程一行未改。
 --- a/bootable/recovery/crypto/fscrypt/FsCrypt.cpp
 +++ b/bootable/recovery/crypto/fscrypt/FsCrypt.cpp
-@@ -483,9 +483,149 @@
+@@ -483,9 +483,209 @@
      return true;
  }
  
@@ -131,6 +131,65 @@
 +    fflush(stdout);
 +    return false;
 +}
++// [OWW251-v13] 解密主路径的运行时环境补齐（bootstrap 可能还没跑到，这里再保一次）。
++//   1. /dev/block/bootdevice/by-name 不在就补 / 等：qseecomd 的 RPMB 走这条路，早起来会
++//      "rpmb: Error finding /dev/block/bootdevice"，TEE 通讯全挂（keymaster -33）。
++//   2. persist 要 bind 到 /mnt/vendor/persist：TA 的安全数据在 /mnt/vendor/persist/data，
++//      TWRP 只挂 /persist，qseecom-service 因此一直 restarting。
++static bool ow251_mount_listed(const char* path) {
++    FILE* f = fopen("/proc/mounts", "r");
++    if (f == nullptr) return false;
++    char line[512];
++    bool hit = false;
++    while (fgets(line, sizeof(line), f) != nullptr) {
++        if (std::string(line).find(path) != std::string::npos) { hit = true; break; }
++    }
++    fclose(f);
++    return hit;
++}
++static void ow251_prepare_runtime_env() {
++    if (access("/dev/block/bootdevice/by-name", F_OK) != 0 &&
++        access("/dev/block/by-name", F_OK) == 0) {
++        mkdir("/dev/block/bootdevice", 0755);
++        symlink("/dev/block/by-name", "/dev/block/bootdevice/by-name");
++        printf("[OWW251] created /dev/block/bootdevice/by-name -> /dev/block/by-name\n");
++        fflush(stdout);
++    }
++    for (int i = 0; i < 25 && access("/dev/block/bootdevice/by-name", F_OK) != 0; ++i) {
++        usleep(200000);
++    }
++    mkdir("/mnt", 0755);
++    mkdir("/mnt/vendor", 0755);
++    mkdir("/mnt/vendor/persist", 0755);
++    if (!ow251_mount_listed("/mnt/vendor/persist")) {
++        bool ok = false;
++        if (ow251_mount_listed("/persist")) {
++            ok = mount("/persist", "/mnt/vendor/persist", nullptr, MS_BIND, nullptr) == 0;
++        }
++        if (!ok) {
++            const char* kPersist[] = {
++                "/dev/block/bootdevice/by-name/persist",
++                "/dev/block/by-name/persist",
++                "/dev/block/mmcblk0p7",
++            };
++            for (const char* src : kPersist) {
++                if (access(src, F_OK) != 0) continue;
++                if (mount(src, "/mnt/vendor/persist", "ext4", 0, "") == 0) { ok = true; break; }
++            }
++        }
++        if (!ok && access("/persist", F_OK) == 0) {
++            // bind 不被支持、persist 又被别处独占挂载时，符号链接也够 TA 读写
++            rmdir("/mnt/vendor/persist");
++            ok = symlink("/persist", "/mnt/vendor/persist") == 0;
++            if (ok) mkdir("/mnt/vendor/persist/data", 0755);
++        }
++        printf("[OWW251] persist mount ok=%d\n", (int)ok);
++        fflush(stdout);
++    }
++    mkdir("/mnt/vendor/persist/data", 0755);
++    chown("/mnt/vendor/persist/data", 1000, 1000);
++    chmod("/mnt/vendor/persist/data", 0770);
++}
 +static void ow251_start_hal(const char* name) {
 +    std::string svc = std::string("init.svc.") + name;
 +    if (android::base::GetProperty(svc, "") == "running") {
@@ -153,6 +212,7 @@
 +}
 +
 +static void ow251_prepare_crypto_hal() {
++    ow251_prepare_runtime_env();
 +    ow251_mount_vendor();  // [v11] 失败也不再中断，HAL 仍从 ramdisk vendor 起
 +    // 顺序不能乱：qseecomd -> qseecom-service -> keymaster@4.1 -> gatekeeper@1.0
 +    android::base::SetProperty("ctl.stop", "vendor.qseecomd");

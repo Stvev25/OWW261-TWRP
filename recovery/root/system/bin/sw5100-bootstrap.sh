@@ -35,15 +35,75 @@ chmod 0660 /dev/qseecom 2>/dev/null
 chown system system /dev/ion 2>/dev/null
 chmod 0660 /dev/ion 2>/dev/null
 
+bind_mount() {
+    # $1=源 $2=目标；toybox mount 对 -o bind / --bind 支持不一致，两种都试
+    mkdir -p "$2" 2>/dev/null
+    mount --bind "$1" "$2" >> "$LOG" 2>&1 && return 0
+    mount -o bind "$1" "$2" >> "$LOG" 2>&1 && return 0
+    return 1
+}
+
+# [v13] /dev/block/bootdevice 就绪再起 qseecomd：qseecomd 的 RPMB 走 bootdevice，
+# 早起来会 "rpmb: Error finding /dev/block/bootdevice"，之后 TEE 通讯全挂（keymaster -33）。
+mkdir -p /dev/block/bootdevice 2>/dev/null
+if [ ! -e /dev/block/bootdevice/by-name ] && [ -e /dev/block/by-name ]; then
+    ln -sfn /dev/block/by-name /dev/block/bootdevice/by-name 2>/dev/null
+    log "bootdevice: created /dev/block/bootdevice/by-name -> /dev/block/by-name"
+fi
+i=0
+while [ ! -e /dev/block/bootdevice/by-name ] && [ "$i" -lt 50 ]; do
+    sleep 0.2
+    i=$((i+1))
+done
+log "bootdevice ready=$(test -e /dev/block/bootdevice/by-name && echo yes || echo no) after ${i}x0.2s"
+
+# [v13] persist 要挂到 /mnt/vendor/persist：高通 Keymaster/Gatekeeper 的 TA 把安全数据
+# 放在 /mnt/vendor/persist/data，TWRP 只把 persist 挂到 /persist，所以 qseecom-service
+# 一直 restarting（TA 拿不到安全存储）。
+mkdir -p /mnt/vendor/persist/data
+if ! grep -q ' /mnt/vendor/persist ' /proc/mounts 2>/dev/null; then
+    pok=0
+    if grep -q ' /persist ' /proc/mounts 2>/dev/null; then
+        bind_mount /persist /mnt/vendor/persist && pok=1
+    fi
+    if [ "$pok" = 0 ]; then
+        for src in /dev/block/bootdevice/by-name/persist /dev/block/by-name/persist /dev/block/mmcblk0p7; do
+            [ -e "$src" ] || continue
+            if mount -t ext4 -o rw,nosuid,nodev "$src" /mnt/vendor/persist >> "$LOG" 2>&1; then
+                pok=1
+                break
+            fi
+        done
+    fi
+    if [ "$pok" = 0 ] && [ -d /persist ]; then
+        # 最后兜底：bind 不被支持、persist 又被别处独占挂载时，用符号链接也够 TA 读写
+        rmdir /mnt/vendor/persist 2>/dev/null
+        ln -sfn /persist /mnt/vendor/persist 2>/dev/null && pok=2
+    fi
+    log "persist mount ok=$pok mnt=$(grep -c ' /mnt/vendor/persist ' /proc/mounts 2>/dev/null) link=$(test -L /mnt/vendor/persist && echo yes || echo no)"
+fi
+mkdir -p /mnt/vendor/persist/data 2>/dev/null
+chown system system /mnt/vendor/persist/data 2>/dev/null
+chmod 0770 /mnt/vendor/persist /mnt/vendor/persist/data 2>/dev/null
+
 # qseecomd loads TEE apps from /firmware/image. Stock init.target.rc mounts
 # modem at /vendor/firmware_mnt and init.qcom.rc symlinks /firmware to it.
-# TWRP does not do that before our bootstrap, so do it here (read-only).
-mkdir -p /vendor/firmware_mnt
-if ! grep -q ' /vendor/firmware_mnt ' /proc/mounts 2>/dev/null; then
-    mount -t vfat -o ro,shortname=lower /dev/block/by-name/modem /vendor/firmware_mnt >> "$LOG" 2>&1 || log "WARN: firmware mount failed"
+# [v13] 改成真挂载点：/vendor 之后会被 TWRP 用真实 vendor 覆盖挂载，
+# 那时 /vendor/firmware_mnt 会被盖掉，所以 /firmware 单独 bind 一份，不受影响。
+mkdir -p /mnt/firmware_mnt
+if ! grep -q ' /mnt/firmware_mnt ' /proc/mounts 2>/dev/null; then
+    mount -t vfat -o ro,shortname=lower /dev/block/by-name/modem /mnt/firmware_mnt >> "$LOG" 2>&1 || log "WARN: firmware mount failed"
 fi
-ln -sfn /vendor/firmware_mnt /firmware 2>/dev/null
-log "firmware mounted=$(grep -c ' /vendor/firmware_mnt ' /proc/mounts 2>/dev/null) image=$(ls /firmware/image 2>/dev/null | wc -l)"
+mkdir -p /vendor/firmware_mnt /firmware
+grep -q ' /vendor/firmware_mnt ' /proc/mounts 2>/dev/null || bind_mount /mnt/firmware_mnt /vendor/firmware_mnt
+grep -q ' /firmware ' /proc/mounts 2>/dev/null || bind_mount /mnt/firmware_mnt /firmware
+log "firmware mnt=$(grep -c ' /mnt/firmware_mnt ' /proc/mounts 2>/dev/null) fw=$(grep -c ' /firmware ' /proc/mounts 2>/dev/null) image=$(ls /firmware/image 2>/dev/null | wc -l)"
+
+# [v13] fstab 自检：把动态分区那几行原样打进日志，直接证明第一列以 / 开头、
+# 第三列是 /dev/block/mapper/<name>（v1/v2 格式的争议一眼可结）。
+log "twrp.fstab: $(grep -E '^/(system_root|system_ext|vendor|product)[[:space:]]' /etc/twrp.fstab 2>/dev/null | tr '\n' '@')"
+
+# [v13] fstab 自检：把动态分区那几行原样打进日志，直接证明第一列以 / 开头、
 
 # TWRP kernel matches the stock OTA, but its ramdisk does not include the
 # vendor_dlkm AWINIC haptic modules. Without them only the built-in PMIC
