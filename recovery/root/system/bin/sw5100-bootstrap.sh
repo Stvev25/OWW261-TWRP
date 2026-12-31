@@ -148,9 +148,22 @@ mkdir -p "$PROBE_SYS" "$PROBE_VEN"
 # 那个分区在 Mount 页面里就永久挂不上。
 # 现在只读、只等：dm 已存在就挂起来读属性，读完卸载，绝不 unmap（那是 TWRP 的 dm）；
 # 只有 dm 一直没出现才自己 lptools map 一份，用完再 unmap。
-wait_mapper() {
-    for _i in $(seq 1 75); do
-        [ -e "/dev/block/mapper/$1" ] && return 0
+dm_dev() {
+    # $1=分区名 -> 打印对应的 /dev/block/dm-N（以 /sys/block/dm-*/dm/name 为准）
+    for _d in /sys/block/dm-*/dm/name; do
+        [ -r "$_d" ] || continue
+        [ "$(cat "$_d" 2>/dev/null)" = "$1" ] || continue
+        _x="${_d#/sys/block/}"
+        echo "/dev/block/${_x%%/*}"
+        return 0
+    done
+    return 1
+}
+
+wait_dm() {
+    # $1=分区名，最多等 20s；找到就打印设备路径
+    for _i in $(seq 1 100); do
+        _dev="$(dm_dev "$1")" && { echo "$_dev"; return 0; }
         sleep 0.2
     done
     return 1
@@ -159,16 +172,14 @@ wait_mapper() {
 SYS_OWN=0
 VEN_OWN=0
 
-if wait_mapper system; then
-    :
-elif [ -x /system/bin/lptools ] && /system/bin/lptools map system >> "$LOG" 2>&1; then
+SYS_DEV="$(wait_dm system)"
+if [ -z "$SYS_DEV" ] && [ -x /system/bin/lptools ] && /system/bin/lptools map system >> "$LOG" 2>&1; then
+    SYS_DEV=/dev/block/mapper/system
     SYS_OWN=1
-else
-    log "WARN: system mapper unavailable"
 fi
 
-if [ -e /dev/block/mapper/system ]; then
-    if mount -t ext4 -o ro,nodev,noexec /dev/block/mapper/system "$PROBE_SYS" >> "$LOG" 2>&1; then
+if [ -n "$SYS_DEV" ]; then
+    if mount -t ext4 -o ro,nodev,noexec "$SYS_DEV" "$PROBE_SYS" >> "$LOG" 2>&1; then
         for f in "$PROBE_SYS/system/build.prop" "$PROBE_SYS/build.prop"; do
             [ -r "$f" ] || continue
             v="$(prop_from_file "$f" ro.build.version.security_patch)"
@@ -193,7 +204,7 @@ if [ -e /dev/block/mapper/system ]; then
         fi
         umount "$PROBE_SYS" >> "$LOG" 2>&1 || log "WARN: could not unmount temporary system"
     else
-        log "WARN: temporary read-only system mount failed"
+        log "WARN: temporary read-only system mount failed dev=$SYS_DEV"
     fi
 else
     log "WARN: system dm missing; dynamic platform patch unavailable"
@@ -202,16 +213,14 @@ if [ "$SYS_OWN" = 1 ]; then
     /system/bin/lptools unmap system >> "$LOG" 2>&1 || log "WARN: lptools unmap system failed"
 fi
 
-if wait_mapper vendor; then
-    :
-elif [ -x /system/bin/lptools ] && /system/bin/lptools map vendor >> "$LOG" 2>&1; then
+VEN_DEV="$(wait_dm vendor)"
+if [ -z "$VEN_DEV" ] && [ -x /system/bin/lptools ] && /system/bin/lptools map vendor >> "$LOG" 2>&1; then
+    VEN_DEV=/dev/block/mapper/vendor
     VEN_OWN=1
-else
-    log "WARN: vendor mapper unavailable"
 fi
 
-if [ -e /dev/block/mapper/vendor ]; then
-    if mount -t ext4 -o ro,nodev,noexec /dev/block/mapper/vendor "$PROBE_VEN" >> "$LOG" 2>&1; then
+if [ -n "$VEN_DEV" ]; then
+    if mount -t ext4 -o ro,nodev,noexec "$VEN_DEV" "$PROBE_VEN" >> "$LOG" 2>&1; then
         for f in "$PROBE_VEN/etc/build.prop" "$PROBE_VEN/build.prop"; do
             [ -r "$f" ] || continue
             v="$(prop_from_file "$f" ro.vendor.build.security_patch)"
@@ -219,13 +228,22 @@ if [ -e /dev/block/mapper/vendor ]; then
         done
         umount "$PROBE_VEN" >> "$LOG" 2>&1 || log "WARN: could not unmount temporary vendor"
     else
-        log "WARN: temporary read-only vendor mount failed"
+        log "WARN: temporary read-only vendor mount failed dev=$VEN_DEV"
     fi
 else
     log "WARN: vendor dm missing; dynamic vendor patch unavailable"
 fi
 if [ "$VEN_OWN" = 1 ]; then
     /system/bin/lptools unmap vendor >> "$LOG" 2>&1 || log "WARN: lptools unmap vendor failed"
+fi
+
+# 真机上 ro.vendor.build.security_patch 可能是空串（231 v10 日志就是空），
+# 空串会让 keymaster 的版本绑定直接失效。拿不到 vendor 的真值就退回 platform patch。
+if ! prop_valid_date "$VEN_PATCH"; then
+    if prop_valid_date "$SYS_PATCH"; then
+        VEN_PATCH="$SYS_PATCH"
+        log "vendor patch unavailable; fallback to platform patch $VEN_PATCH"
+    fi
 fi
 
 rmdir "$PROBE_SYS" "$PROBE_VEN" 2>/dev/null || true

@@ -24,7 +24,7 @@
 #   3. 全部失败只打印 `[OWW251] ...` 不中断，原解密流程一行未改。
 --- a/bootable/recovery/crypto/fscrypt/FsCrypt.cpp
 +++ b/bootable/recovery/crypto/fscrypt/FsCrypt.cpp
-@@ -483,9 +483,116 @@
+@@ -483,9 +483,149 @@
      return true;
  }
  
@@ -52,52 +52,85 @@
 +    closedir(d);
 +    return n;
 +}
-+
 +static int ow251_count_vendor_libs() {
 +    return ow251_count_libs_in("/vendor/lib");
 +}
-+
-+// [OWW251-v11] 真机反馈：TWRP 里只有 system 挂得上，vendor 永远挂不上。
-+// 根因不在 TWRP：是解密前我们自己把真实 vendor 覆盖挂到了 /vendor 而且从不卸载，
-+// TWRP 的 Mount 页面再去挂 /vendor 只会得到 "Device or resource busy"。
-+// 现在把真实 vendor 只读挂到 /mnt/vendor_src：
-+//   * /vendor 保持 ramdisk 里的普通目录，TWRP 可以正常把它覆盖挂载；
-+//   * HAL 需要的库用 LD_LIBRARY_PATH 指到 /mnt/vendor_src/lib；
-+//   * HAL 二进制仍从 ramdisk 的 /vendor/bin/hw 起（两边都有一份）。
++// [OWW251-v12] 按 /sys/block/dm-*/dm/name 精确找动态分区对应的 dm 节点。
++// 真机日志（231，v10）：TWRP 里 vendor 是 /dev/block/dm-1，
++// /dev/block/mapper/vendor 这条路径并不存在，于是 0005 里 "mount vendor" 一直
++// FAILED、libs 永远 22，真实 vendor 的 build.prop 从来没读到 —— 这就是
++// ro.build.version.security_patch 一直停在构建默认值、ro.vendor.build.security_patch
++// 干脆是空串的直接原因。
++static std::string ow251_find_dm(const char* name) {
++    std::string found;
++    DIR* d = opendir("/sys/block");
++    if (d == nullptr) return found;
++    struct dirent* e;
++    while ((e = readdir(d)) != nullptr) {
++        std::string dn(e->d_name);
++        if (dn.rfind("dm-", 0) != 0) continue;
++        char p[128];
++        snprintf(p, sizeof(p), "/sys/block/%s/dm/name", e->d_name);
++        FILE* f = fopen(p, "r");
++        if (f == nullptr) continue;
++        char buf[64] = {0};
++        if (fgets(buf, sizeof(buf), f) != nullptr) {
++            std::string n(buf);
++            while (!n.empty() && (n.back() == '\n' || n.back() == '\r')) n.pop_back();
++            if (n == name) {
++                snprintf(p, sizeof(p), "/dev/block/%s", e->d_name);
++                found = p;
++            }
++        }
++        fclose(f);
++        if (!found.empty()) break;
++    }
++    closedir(d);
++    return found;
++}
++// [OWW251-v11/v12] 真实 vendor 不再覆盖 /vendor：
++//   * /vendor 一旦被我们长期 mount，TWRP 的 Mount 页面里 Vendor 就再也挂不上/卸不掉
++//     （Device or resource busy），用户实测只能挂 system；
++//   * HAL 需要的是 vendor 里的库，不是那个挂载点 —— 改挂 /mnt/vendor_src，
++//     用 LD_LIBRARY_PATH 指过去，HAL 二进制仍从 ramdisk 的 /vendor/bin/hw 起。
 +static bool ow251_mount_vendor() {
 +    int libs = ow251_count_libs_in("/mnt/vendor_src/lib");
++    setenv("LD_LIBRARY_PATH", "/mnt/vendor_src/lib:/vendor/lib:/system/lib", 1);
 +    printf("[OWW251] vendor_src libs=%d ramdisk_vendor_libs=%d\n", libs,
 +           ow251_count_vendor_libs());
 +    fflush(stdout);
-+    setenv("LD_LIBRARY_PATH", "/mnt/vendor_src/lib:/vendor/lib:/system/lib", 1);
 +    if (libs >= 64) return true;
-+
 +    mkdir("/mnt", 0755);
 +    mkdir("/mnt/vendor_src", 0755);
-+    const char* kSrcs[] = {
-+        "/dev/block/mapper/vendor",
-+        "/dev/block/by-name/vendor",
-+        "/dev/block/bootdevice/by-name/vendor",
-+    };
-+    for (int i = 0; i < 25; ++i) {
-+        for (const char* src : kSrcs) {
-+            if (access(src, F_OK) != 0) continue;
-+            if (mount(src, "/mnt/vendor_src", "ext4", MS_RDONLY, "") == 0) {
-+                libs = ow251_count_libs_in("/mnt/vendor_src/lib");
-+                printf("[OWW251] mounted %s -> /mnt/vendor_src, libs=%d\n", src, libs);
-+                fflush(stdout);
-+                if (libs >= 64) return true;
-+                umount("/mnt/vendor_src");
++    for (int i = 0; i < 30; ++i) {
++        std::string dev = ow251_find_dm("vendor");
++        if (dev.empty()) {
++            const char* kFallback[] = {
++                "/dev/block/mapper/vendor",
++                "/dev/block/by-name/vendor",
++                "/dev/block/bootdevice/by-name/vendor",
++            };
++            for (const char* s : kFallback) {
++                if (access(s, F_OK) == 0) { dev = s; break; }
 +            }
 +        }
++        if (!dev.empty() &&
++            mount(dev.c_str(), "/mnt/vendor_src", "ext4", MS_RDONLY, "") == 0) {
++            libs = ow251_count_libs_in("/mnt/vendor_src/lib");
++            printf("[OWW251] mounted %s -> /mnt/vendor_src, libs=%d\n", dev.c_str(), libs);
++            fflush(stdout);
++            if (libs >= 64) return true;
++            umount("/mnt/vendor_src");
++        }
++        printf("[OWW251] wait vendor dm %d/30 dev=%s\n", i + 1, dev.c_str());
++        fflush(stdout);
 +        usleep(200000);
 +    }
-+    printf("[OWW251] mount vendor_src FAILED, ramdisk_vendor_libs=%d\n",
++    printf("[OWW251] vendor_src unavailable, ramdisk_vendor_libs=%d\n",
 +           ow251_count_vendor_libs());
 +    fflush(stdout);
 +    return false;
 +}
-+
 +static void ow251_start_hal(const char* name) {
 +    std::string svc = std::string("init.svc.") + name;
 +    if (android::base::GetProperty(svc, "") == "running") {
