@@ -10,6 +10,14 @@
 # 解密前真正关键的 HAL 顺序，仍然由 patches/0007 在 fscrypt_initialize_systemwide_keys()
 # 里再补一次（等 vendor 挂好、按 1000:1000+drmrpc 起 qseecom-service / keymaster@4.0 /
 # gatekeeper），所以两条路互为兜底。
+# ---- 2026-12-31 [v11] 关掉 recovery 的 SELinux ----
+# 内核 cmdline 里也补了 androidboot.selinux=permissive，这里是第二道保险：
+# early-init 阶段直接把 enforce 写 0，并声明 ro.boot.selinux=permissive，
+# 这样 TWRP 起来就是 permissive，vendor HAL / qseecomd 不会被再拒一次权限。
+on early-init
+    write /sys/fs/selinux/enforce 0
+    setprop ro.boot.selinux permissive
+
 service sw5100-bootstrap /system/bin/sh /system/bin/sw5100-bootstrap.sh
     class core
     user root

@@ -4,7 +4,7 @@
 # The stock vendor HALs need QSEECom and a live hwservicemanager for registration.
 # Start them in dependency order, then exec the real TWRP binary as this PID.
 LOG=/tmp/sw5100-tee.log
-export LD_LIBRARY_PATH=/vendor/lib:/system/lib:/system/vendor/lib
+export LD_LIBRARY_PATH=/mnt/vendor_src/lib:/vendor/lib:/system/lib:/system/vendor/lib
 log() { echo "$*" >> "$LOG" 2>&1; }
 : > "$LOG"
 log "bootstrap start (parallel service mode, pid $$)"
@@ -140,57 +140,94 @@ PRJ="$(getprop ro.boot.prjname)"
 PROBE_SYS=/tmp/sw5100-super-system
 PROBE_VEN=/tmp/sw5100-super-vendor
 mkdir -p "$PROBE_SYS" "$PROBE_VEN"
-if [ -x /system/bin/lptools ]; then
-    if /system/bin/lptools map system >> "$LOG" 2>&1; then
-        if mount -t ext4 -o ro,nodev,noexec /dev/block/mapper/system "$PROBE_SYS" >> "$LOG" 2>&1; then
-            for f in "$PROBE_SYS/system/build.prop" "$PROBE_SYS/build.prop"; do
-                [ -r "$f" ] || continue
-                v="$(prop_from_file "$f" ro.build.version.security_patch)"
-                if prop_valid_date "$v"; then SYS_PATCH="$v"; log "dynamic system build.prop=$f platform_patch=$v"; break; fi
-            done
-            # OPPO stores the real retail identity in a project-selected overlay
-            # next to the generic QTI build.prop, e.g. build_22907.prop.
-            if [ -n "$PRJ" ] && [ -r "$PROBE_SYS/system/build_${PRJ}.prop" ]; then
-                IDENTITY_FILE="$PROBE_SYS/system/build_${PRJ}.prop"
-                for k in ro.product.model ro.product.device ro.product.name ro.product.brand ro.product.manufacturer \
-                    ro.build.product ro.build.fingerprint ro.vendor.build.fingerprint \
-                    ro.product.vendor.model ro.product.vendor.device ro.product.vendor.name ro.product.vendor.brand ro.product.vendor.manufacturer \
-                    ro.vendor.product.model ro.vendor.product.device ro.vendor.product.name ro.vendor.product.brand ro.vendor.product.oem \
-                    ro.product.system.manufacturer ro.product.product.manufacturer ro.product.system_ext.manufacturer ro.product.odm.manufacturer; do
-                    v="$(prop_from_file "$IDENTITY_FILE" "$k")"
-                    if [ -n "$v" ] && [ -x /system/bin/resetprop ]; then
-                        resetprop "$k" "$v" >> "$LOG" 2>&1 || log "WARN: resetprop identity failed: $k"
-                    fi
-                done
-            else
-                log "WARN: project identity build_${PRJ}.prop unavailable; trying PRJ fallback"
-            fi
-            umount "$PROBE_SYS" >> "$LOG" 2>&1 || log "WARN: could not unmount temporary system"
-        else
-            log "WARN: temporary read-only system mount failed"
-        fi
-    else
-        log "WARN: early lptools map system failed"
-    fi
-    /system/bin/lptools unmap system >> "$LOG" 2>&1 || log "WARN: lptools unmap system failed"
-    if /system/bin/lptools map vendor >> "$LOG" 2>&1; then
-        if mount -t ext4 -o ro,nodev,noexec /dev/block/mapper/vendor "$PROBE_VEN" >> "$LOG" 2>&1; then
-            for f in "$PROBE_VEN/etc/build.prop" "$PROBE_VEN/build.prop"; do
-                [ -r "$f" ] || continue
-                v="$(prop_from_file "$f" ro.vendor.build.security_patch)"
-                if prop_valid_date "$v"; then VEN_PATCH="$v"; log "dynamic vendor build.prop=$f vendor_patch=$v"; break; fi
-            done
-            umount "$PROBE_VEN" >> "$LOG" 2>&1 || log "WARN: could not unmount temporary vendor"
-        else
-            log "WARN: temporary read-only vendor mount failed"
-        fi
-    else
-        log "WARN: early lptools map vendor failed"
-    fi
-    /system/bin/lptools unmap vendor >> "$LOG" 2>&1 || log "WARN: lptools unmap vendor failed"
+
+# [v11] 不再用 lptools map/unmap 去抢 dm 设备。
+# 真机反馈：TWRP 里只有 system 挂得上，vendor 永远挂不上。bootstrap 和 TWRP 是两个并行进程，
+# 这里 "map -> mount -> probe -> unmap" 的窗口正好压在 TWRP 自己从 super 元数据建 dm 的时刻上：
+# 谁先谁后都不确定，后到的一方只会拿到 "device already exists"，而 TWRP 不会重试，
+# 那个分区在 Mount 页面里就永久挂不上。
+# 现在只读、只等：dm 已存在就挂起来读属性，读完卸载，绝不 unmap（那是 TWRP 的 dm）；
+# 只有 dm 一直没出现才自己 lptools map 一份，用完再 unmap。
+wait_mapper() {
+    for _i in $(seq 1 75); do
+        [ -e "/dev/block/mapper/$1" ] && return 0
+        sleep 0.2
+    done
+    return 1
+}
+
+SYS_OWN=0
+VEN_OWN=0
+
+if wait_mapper system; then
+    :
+elif [ -x /system/bin/lptools ] && /system/bin/lptools map system >> "$LOG" 2>&1; then
+    SYS_OWN=1
 else
-    log "WARN: lptools absent; dynamic version binding unavailable"
+    log "WARN: system mapper unavailable"
 fi
+
+if [ -e /dev/block/mapper/system ]; then
+    if mount -t ext4 -o ro,nodev,noexec /dev/block/mapper/system "$PROBE_SYS" >> "$LOG" 2>&1; then
+        for f in "$PROBE_SYS/system/build.prop" "$PROBE_SYS/build.prop"; do
+            [ -r "$f" ] || continue
+            v="$(prop_from_file "$f" ro.build.version.security_patch)"
+            if prop_valid_date "$v"; then SYS_PATCH="$v"; log "dynamic system build.prop=$f platform_patch=$v"; break; fi
+        done
+        # OPPO stores the real retail identity in a project-selected overlay
+        # next to the generic QTI build.prop, e.g. build_22907.prop.
+        if [ -n "$PRJ" ] && [ -r "$PROBE_SYS/system/build_${PRJ}.prop" ]; then
+            IDENTITY_FILE="$PROBE_SYS/system/build_${PRJ}.prop"
+            for k in ro.product.model ro.product.device ro.product.name ro.product.brand ro.product.manufacturer \
+                ro.build.product ro.build.fingerprint ro.vendor.build.fingerprint \
+                ro.product.vendor.model ro.product.vendor.device ro.product.vendor.name ro.product.vendor.brand ro.product.vendor.manufacturer \
+                ro.vendor.product.model ro.vendor.product.device ro.vendor.product.name ro.vendor.product.brand ro.vendor.product.oem \
+                ro.product.system.manufacturer ro.product.product.manufacturer ro.product.system_ext.manufacturer ro.product.odm.manufacturer; do
+                v="$(prop_from_file "$IDENTITY_FILE" "$k")"
+                if [ -n "$v" ] && [ -x /system/bin/resetprop ]; then
+                    resetprop "$k" "$v" >> "$LOG" 2>&1 || log "WARN: resetprop identity failed: $k"
+                fi
+            done
+        else
+            log "WARN: project identity build_${PRJ}.prop unavailable; trying PRJ fallback"
+        fi
+        umount "$PROBE_SYS" >> "$LOG" 2>&1 || log "WARN: could not unmount temporary system"
+    else
+        log "WARN: temporary read-only system mount failed"
+    fi
+else
+    log "WARN: system dm missing; dynamic platform patch unavailable"
+fi
+if [ "$SYS_OWN" = 1 ]; then
+    /system/bin/lptools unmap system >> "$LOG" 2>&1 || log "WARN: lptools unmap system failed"
+fi
+
+if wait_mapper vendor; then
+    :
+elif [ -x /system/bin/lptools ] && /system/bin/lptools map vendor >> "$LOG" 2>&1; then
+    VEN_OWN=1
+else
+    log "WARN: vendor mapper unavailable"
+fi
+
+if [ -e /dev/block/mapper/vendor ]; then
+    if mount -t ext4 -o ro,nodev,noexec /dev/block/mapper/vendor "$PROBE_VEN" >> "$LOG" 2>&1; then
+        for f in "$PROBE_VEN/etc/build.prop" "$PROBE_VEN/build.prop"; do
+            [ -r "$f" ] || continue
+            v="$(prop_from_file "$f" ro.vendor.build.security_patch)"
+            if prop_valid_date "$v"; then VEN_PATCH="$v"; log "dynamic vendor build.prop=$f vendor_patch=$v"; break; fi
+        done
+        umount "$PROBE_VEN" >> "$LOG" 2>&1 || log "WARN: could not unmount temporary vendor"
+    else
+        log "WARN: temporary read-only vendor mount failed"
+    fi
+else
+    log "WARN: vendor dm missing; dynamic vendor patch unavailable"
+fi
+if [ "$VEN_OWN" = 1 ]; then
+    /system/bin/lptools unmap vendor >> "$LOG" 2>&1 || log "WARN: lptools unmap vendor failed"
+fi
+
 rmdir "$PROBE_SYS" "$PROBE_VEN" 2>/dev/null || true
 if [ -x /system/bin/resetprop ]; then
     apply_project_identity
